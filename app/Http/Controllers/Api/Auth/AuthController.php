@@ -48,6 +48,40 @@ class AuthController extends Controller
     }
 
     /**
+     * Concluir login com codigo.
+     *
+     * Segunda etapa para contas com verificacao em duas etapas: quando /login ou
+     * /auth/token respondem 202 com `mfa_requerido`, envie aqui o `desafio_id`
+     * recebido e o codigo que chegou por e-mail ou SMS. A resposta e a mesma do
+     * login pedido (sessao ou token).
+     *
+     * @unauthenticated
+     *
+     * @bodyParam desafio_id string required Id do desafio devolvido pelo login. Example: 9b1f6c1e-2f3a-4c5d-8e9f-0a1b2c3d4e5f
+     * @bodyParam codigo string required Codigo de 6 digitos. Example: 123456
+     */
+    public function verificarMfa(Request $request): JsonResponse
+    {
+        return $this->authService->verificarMfa($request);
+    }
+
+    /**
+     * Reenviar codigo de login.
+     *
+     * Envia um novo codigo para o mesmo e-mail ou celular de um desafio de login
+     * dos ultimos 30 minutos. Pedidos com menos de 1 minuto devolvem o mesmo
+     * codigo, sem novo envio.
+     *
+     * @unauthenticated
+     *
+     * @bodyParam desafio_id string required Id do desafio devolvido pelo login. Example: 9b1f6c1e-2f3a-4c5d-8e9f-0a1b2c3d4e5f
+     */
+    public function reenviarMfa(Request $request): JsonResponse
+    {
+        return $this->authService->reenviarMfa($request);
+    }
+
+    /**
      * Encerrar sessao.
      *
      * Encerra a sessao web autenticada.

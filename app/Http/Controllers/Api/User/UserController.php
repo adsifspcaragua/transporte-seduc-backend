@@ -3,9 +3,11 @@
 namespace App\Http\Controllers\Api\User;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Dispositivo\MotivoRequest;
 use App\Http\Requests\User\StoreUserRequest;
 use App\Http\Requests\User\UpdateUserRequest;
 use App\Models\User;
+use App\Services\Auth\VerificacaoDuasEtapasService;
 use App\Services\User\UserService;
 
 /**
@@ -107,5 +109,18 @@ class UserController extends Controller
     public function ativar(User $user)
     {
         return $this->userService->ativar($user);
+    }
+
+    /**
+     * Desativar verificacao em duas etapas.
+     *
+     * Para quem perdeu o celular ou o acesso ao e-mail: a pessoa volta a
+     * entrar so com a senha. Exige motivo, registrado na auditoria.
+     *
+     * @urlParam user integer required ID do usuario. Example: 1
+     */
+    public function desativarMfa(MotivoRequest $request, User $user, VerificacaoDuasEtapasService $mfa)
+    {
+        return $mfa->desativarPelaGestao($request->user(), $user, $request->validated()['motivo']);
     }
 }

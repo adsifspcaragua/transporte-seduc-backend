@@ -6,6 +6,7 @@ use App\Mail\Acesso\CodigoAcessoMail;
 use App\Models\CodigoAcesso;
 use App\Models\Estudante;
 use App\Models\Inscricao;
+use App\Support\Contato;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Mail;
 use Throwable;
@@ -138,12 +139,8 @@ class CodigoAcessoService
         return hash_hmac('sha256', "{$cpf}|{$codigo}", (string) config('app.key'));
     }
 
-    /** an***@g***.com: o bastante para o dono reconhecer, pouco para os outros. */
     public function mascarar(string $email): string
     {
-        [$usuario, $dominio] = array_pad(explode('@', $email, 2), 2, '');
-        $final = str_contains($dominio, '.') ? substr($dominio, strrpos($dominio, '.')) : '';
-
-        return mb_substr($usuario, 0, 2).'***@'.mb_substr($dominio, 0, 1).'***'.$final;
+        return Contato::mascararEmail($email);
     }
 }

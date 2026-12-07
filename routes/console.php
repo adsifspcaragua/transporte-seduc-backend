@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\CodigoAcesso;
+use App\Models\CodigoVerificacao;
 use App\Models\DesafioDispositivo;
 use App\Models\TentativaPresenca;
 use App\Services\Viagem\CargaInicialPresenca;
@@ -60,8 +61,8 @@ Artisan::command('presenca:carga-inicial {--vans : Cria uma van com QR para cada
 
 Schedule::command('viagens:gerar')->dailyAt('00:10')->timezone(config('presenca.fuso'));
 
-// Desafios vencidos e, se houver prazo de retencao definido (D10), tentativas
-// antigas de presenca.
+// Codigos e desafios vencidos e, se houver prazo de retencao definido (D10),
+// tentativas antigas de presenca.
 Schedule::command('model:prune', [
-    '--model' => [CodigoAcesso::class, DesafioDispositivo::class, TentativaPresenca::class],
+    '--model' => [CodigoAcesso::class, CodigoVerificacao::class, DesafioDispositivo::class, TentativaPresenca::class],
 ])->dailyAt('03:00');

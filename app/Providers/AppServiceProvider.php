@@ -4,6 +4,9 @@ namespace App\Providers;
 
 use App\Services\Presenca\Geocerca\PoliticaGeocerca;
 use App\Services\Presenca\Geocerca\PontosFixos;
+use App\Services\Sms\EnviadorSms;
+use App\Services\Sms\SmsLog;
+use App\Services\Sms\SmsTwilio;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
@@ -23,6 +26,16 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(PoliticaGeocerca::class, fn () => match (config('presenca.geocerca.politica')) {
             'pontos' => new PontosFixos,
             default => throw new InvalidArgumentException('Política de geocerca desconhecida: '.config('presenca.geocerca.politica')),
+        });
+
+        $this->app->bind(EnviadorSms::class, fn () => match (config('sms.driver')) {
+            'log' => new SmsLog,
+            'twilio' => new SmsTwilio(
+                (string) config('sms.twilio.sid'),
+                (string) config('sms.twilio.token'),
+                (string) config('sms.twilio.remetente'),
+            ),
+            default => throw new InvalidArgumentException('Envio de SMS desconhecido: '.config('sms.driver')),
         });
     }
 

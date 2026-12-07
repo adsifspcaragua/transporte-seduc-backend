@@ -232,6 +232,35 @@ a identidade e corrige o endereço, com justificativa registrada na auditoria:
 O e-mail da conta do estudante acompanha o do cadastro, e códigos e links de senha
 enviados ao endereço antigo deixam de valer.
 
+## Verificação em duas etapas e senha por código
+
+Qualquer conta pode ligar a verificação em duas etapas: o login passa a pedir,
+além da senha, um código de 6 dígitos enviado por **e-mail** ou **SMS**.
+
+| Ação | Rota |
+|---|---|
+| Login (sessão ou token) | `POST /api/login` ou `POST /api/auth/token`: com a verificação ligada, responde **202** com `mfa_requerido` e `data.desafio_id`, sem sessão nem token |
+| Concluir o login | `POST /api/auth/mfa/verificar` (`desafio_id`, `codigo`): devolve o mesmo que o login pedido |
+| Reenviar o código | `POST /api/auth/mfa/reenviar` (`desafio_id`) |
+| Ver a situação | `GET /api/me/mfa` |
+| Ligar | `POST /api/me/mfa` (`canal`, `password`, `telefone` para SMS) e `POST /api/me/mfa/confirmar` (`codigo`) |
+| Desligar | `DELETE /api/me/mfa` (`password`) |
+| Gestão desliga (perdeu o celular) | `PATCH /api/users/{id}/mfa/desativar` (`motivo`, permissão `users.write`) |
+| Pedir código de senha | `POST /api/password/codigo` (`login` = e-mail ou CPF, `canal` = `email` ou `sms`) |
+| Trocar a senha com o código | `POST /api/password/codigo/redefinir` (`login`, `codigo`, `password`, `password_confirmation`) |
+
+- Os códigos seguem as regras do acesso por CPF: valem 10 minutos, aceitam 5
+  tentativas, um novo pedido em menos de 1 minuto não reenvia e há no máximo 5
+  envios por hora para cada finalidade.
+- O SMS vai para o celular confirmado na conta. Para estudante, sem celular
+  confirmado, vale o celular do cadastro. Ligar por SMS confirma o número.
+- Pedir código de senha responde sempre igual, exista ou não a conta. Trocar a
+  senha (por código ou pelo link) encerra os tokens de acesso da conta.
+- O link por e-mail (`/api/password/email`) continua funcionando.
+- **Envio de SMS:** `SMS_DRIVER=log` grava a mensagem no log (desenvolvimento e
+  demonstração). Para enviar de verdade, use `SMS_DRIVER=twilio` com
+  `TWILIO_SID`, `TWILIO_TOKEN` e `TWILIO_FROM`. E-mail e SMS saem pela fila.
+
 ---
 
 ## Testes

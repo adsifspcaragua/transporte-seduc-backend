@@ -2,6 +2,7 @@
 
 namespace App\Services\Auth;
 
+use App\Models\CodigoVerificacao;
 use App\Models\User;
 use DateTimeInterface;
 use Illuminate\Http\JsonResponse;
@@ -13,12 +14,21 @@ use Laravel\Sanctum\TransientToken;
 
 class AuthService
 {
+    /** Um desafio de login pode pedir reenvio por este tempo. */
+    private const REENVIO_ATE_MINUTOS = 30;
+
+    public function __construct(private readonly CodigoVerificacaoService $codigos) {}
+
     public function login(Request $request): JsonResponse
     {
         $result = $this->resolveAuthenticatedUser($request);
 
         if ($result instanceof JsonResponse) {
             return $result;
+        }
+
+        if ($result->mfa_canal !== null) {
+            return $this->desafiar($result, 'sessao', null);
         }
 
         Auth::guard('web')->login($result);
@@ -43,15 +53,83 @@ class AuthService
             $tokenName = 'insomnia';
         }
 
-        $expiresAt = $this->apiTokenExpiresAt();
-        $token = $result->createToken($tokenName, ['*'], $expiresAt);
+        if ($result->mfa_canal !== null) {
+            return $this->desafiar($result, 'token', $tokenName);
+        }
+
+        return $this->emitirToken($result, $tokenName);
+    }
+
+    /**
+     * Segunda etapa do login: o codigo enviado ao e-mail ou celular entrega a
+     * sessao ou o token que o primeiro passo (senha) pediu.
+     */
+    public function verificarMfa(Request $request): JsonResponse
+    {
+        $dados = $request->validate([
+            'desafio_id' => ['required', 'uuid'],
+            'codigo' => ['required', 'string', 'regex:/^\d{6}$/'],
+        ], [
+            'codigo.required' => 'Informe o código.',
+            'codigo.regex' => 'O código tem 6 números.',
+        ]);
+
+        $registro = $this->desafioDeLogin($dados['desafio_id']);
+
+        if (! $registro) {
+            return $this->codigoRecusado();
+        }
+
+        $sessao = ($registro->contexto['modo'] ?? null) === 'sessao';
+
+        if ($sessao && ! $request->hasSession()) {
+            return response()->json([
+                'message' => 'Conclua a entrada no mesmo navegador em que digitou a senha.',
+            ], 400);
+        }
+
+        if (! $this->codigos->confirmar($registro, $dados['codigo'])) {
+            return $this->codigoRecusado();
+        }
+
+        $user = $registro->user;
+
+        if (! $user?->ativo) {
+            return response()->json([
+                'message' => 'Usuário inativo.',
+            ], 403);
+        }
+
+        if (! $sessao) {
+            return $this->emitirToken($user, (string) ($registro->contexto['dispositivo'] ?? 'insomnia'));
+        }
+
+        Auth::guard('web')->login($user);
+        $request->session()->regenerate();
 
         return response()->json([
-            'token_type' => 'Bearer',
-            'access_token' => $token->plainTextToken,
-            'expires_at' => $expiresAt?->toISOString(),
-            'user' => $result,
+            'user' => $user,
         ], 200);
+    }
+
+    /**
+     * Novo codigo para um desafio de login recente, pelo mesmo canal.
+     */
+    public function reenviarMfa(Request $request): JsonResponse
+    {
+        $dados = $request->validate([
+            'desafio_id' => ['required', 'uuid'],
+        ]);
+
+        $registro = $this->desafioDeLogin($dados['desafio_id']);
+
+        if (! $registro || $registro->created_at->lt(now()->subMinutes(self::REENVIO_ATE_MINUTOS)) || ! $registro->user?->ativo || $registro->user->mfa_canal === null) {
+            return response()->json([
+                'message' => 'Esta tentativa de entrada expirou. Entre de novo com a sua senha.',
+            ], 422);
+        }
+
+        return $this->desafiar($registro->user, (string) ($registro->contexto['modo'] ?? 'token'), $registro->contexto['dispositivo'] ?? null);
     }
 
     public function logout(Request $request): JsonResponse
@@ -87,6 +165,74 @@ class AuthService
 
         return response()->json([
             'message' => 'Token revogado',
+        ], 200);
+    }
+
+    /**
+     * Senha certa com a verificacao em duas etapas ligada: envia o codigo e
+     * devolve o desafio, sem sessao nem token ainda.
+     */
+    private function desafiar(User $user, string $modo, ?string $dispositivo): JsonResponse
+    {
+        $contexto = ['modo' => $modo, 'dispositivo' => $dispositivo];
+        $registro = $this->codigos->recente($user, CodigoVerificacao::LOGIN);
+
+        if ($registro) {
+            $registro->update(['contexto' => $contexto]);
+        } else {
+            if ($this->codigos->excedeuLimite($user, CodigoVerificacao::LOGIN)) {
+                return response()->json([
+                    'message' => 'Muitos códigos pedidos para esta conta. Aguarde e tente novamente mais tarde.',
+                ], 429);
+            }
+
+            // SMS so com celular confirmado; se ele sumiu, o codigo vai por e-mail.
+            $sms = $user->mfa_canal === CodigoVerificacao::SMS && $user->telefone !== null && $user->telefone_verificado_em !== null;
+            $registro = $sms
+                ? $this->codigos->emitir($user, CodigoVerificacao::LOGIN, CodigoVerificacao::SMS, $user->telefone, $contexto)
+                : $this->codigos->emitir($user, CodigoVerificacao::LOGIN, CodigoVerificacao::EMAIL, (string) $user->email, $contexto);
+        }
+
+        $resumo = $this->codigos->resumo($registro);
+
+        return response()->json([
+            'mfa_requerido' => true,
+            'data' => [
+                'desafio_id' => $registro->public_id,
+                ...$resumo,
+            ],
+            'message' => 'Enviamos um código para '.$resumo['destino_mascarado'].'.',
+        ], 202);
+    }
+
+    private function desafioDeLogin(string $publicId): ?CodigoVerificacao
+    {
+        return CodigoVerificacao::where('public_id', $publicId)
+            ->where('finalidade', CodigoVerificacao::LOGIN)
+            ->with('user')
+            ->first();
+    }
+
+    private function codigoRecusado(): JsonResponse
+    {
+        $mensagem = 'Código inválido ou expirado. Confira ou peça um novo código.';
+
+        return response()->json([
+            'message' => $mensagem,
+            'errors' => ['codigo' => [$mensagem]],
+        ], 422);
+    }
+
+    private function emitirToken(User $user, string $tokenName): JsonResponse
+    {
+        $expiresAt = $this->apiTokenExpiresAt();
+        $token = $user->createToken($tokenName, ['*'], $expiresAt);
+
+        return response()->json([
+            'token_type' => 'Bearer',
+            'access_token' => $token->plainTextToken,
+            'expires_at' => $expiresAt?->toISOString(),
+            'user' => $user,
         ], 200);
     }
 
@@ -132,7 +278,7 @@ class AuthService
 
         $login = trim((string) $request->input('login'));
         $password = (string) $request->input('password');
-        $user = $this->findUserByLogin($login);
+        $user = User::porLogin($login);
 
         if (! $user || ! Hash::check($password, $user->password)) {
             return response()->json([
@@ -147,20 +293,6 @@ class AuthService
         }
 
         return $user;
-    }
-
-    private function findUserByLogin(string $login): ?User
-    {
-        if (filter_var($login, FILTER_VALIDATE_EMAIL)) {
-            return User::where('email', $login)->first();
-        }
-
-        $cpf = preg_replace('/\D/', '', $login);
-
-        return User::whereRaw(
-            "REPLACE(REPLACE(cpf, '.', ''), '-', '') = ?",
-            [$cpf]
-        )->first();
     }
 
     private function apiTokenExpiresAt(): ?DateTimeInterface

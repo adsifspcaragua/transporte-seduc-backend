@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\Auditoria\AuditoriaController;
 use App\Http\Controllers\Api\Auth\AuthController;
 use App\Http\Controllers\Api\Auth\PasswordResetController;
+use App\Http\Controllers\Api\Auth\VerificacaoDuasEtapasController;
 use App\Http\Controllers\Api\Curso\CursoController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\Dispositivo\AnaliseDispositivoController;
@@ -39,9 +40,14 @@ use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
 
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
 Route::post('/auth/token', [AuthController::class, 'tokenLogin'])->middleware('throttle:5,1');
+// Segunda etapa do login (verificacao em duas etapas): o codigo tem 5 tentativas proprias.
+Route::post('/auth/mfa/verificar', [AuthController::class, 'verificarMfa'])->middleware('throttle:10,1');
+Route::post('/auth/mfa/reenviar', [AuthController::class, 'reenviarMfa'])->middleware('throttle:5,1');
 
 Route::post('/password/email', [PasswordResetController::class, 'forgot'])->middleware('throttle:5,1');
 Route::post('/password/reset', [PasswordResetController::class, 'reset'])->middleware('throttle:5,1');
+Route::post('/password/codigo', [PasswordResetController::class, 'enviarCodigo'])->middleware('throttle:5,1');
+Route::post('/password/codigo/redefinir', [PasswordResetController::class, 'redefinirComCodigo'])->middleware('throttle:5,1');
 
 // Leitura pública: sem login, mas dentro do escopo stateful do Sanctum.
 // Só há métodos GET aqui, que não passam por CSRF, então o estudante com token
@@ -135,6 +141,15 @@ Route::middleware(['auth:sanctum', 'conta.ativa'])->group(function () {
     Route::apiResource('users', UserController::class)->only(['destroy'])->middleware('permission:users.delete');
     Route::patch('users/{user}/inativar', [UserController::class, 'inativar'])->middleware('permission:users.write');
     Route::patch('users/{user}/ativar', [UserController::class, 'ativar'])->middleware('permission:users.write');
+    Route::patch('users/{user}/mfa/desativar', [UserController::class, 'desativarMfa'])->middleware('permission:users.write');
+
+    // Verificacao em duas etapas da propria conta (qualquer perfil).
+    Route::get('me/mfa', [VerificacaoDuasEtapasController::class, 'estado']);
+    Route::middleware('throttle:5,1')->group(function () {
+        Route::post('me/mfa', [VerificacaoDuasEtapasController::class, 'iniciar']);
+        Route::post('me/mfa/confirmar', [VerificacaoDuasEtapasController::class, 'confirmar']);
+        Route::delete('me/mfa', [VerificacaoDuasEtapasController::class, 'desativar']);
+    });
 
     // Cargos (apenas admin)
     Route::apiResource('roles', RoleController::class)->only(['index', 'show'])->middleware('permission:roles.view');
