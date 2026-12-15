@@ -195,7 +195,7 @@ class ImportacaoUnibus1Test extends TestCase
         $resultado = $this->importar();
 
         $recusada = Inscricao::where('cpf', '11144477735')->firstOrFail();
-        $this->assertSame('Recusado', $recusada->status);
+        $this->assertSame('Rejeitado', $recusada->status);
         $this->assertStringContainsString('Fora da área atendida', $recusada->observation);
         $this->assertSame('UNIP', $recusada->inscricao_instituicao->instituicao->name);
         $this->assertSame(1, (int) $recusada->inscricao_instituicao->shift);

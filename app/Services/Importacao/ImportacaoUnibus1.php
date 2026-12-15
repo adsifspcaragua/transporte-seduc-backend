@@ -592,7 +592,7 @@ class ImportacaoUnibus1
 
             $inscricao = Inscricao::firstOrNew(['cpf' => $cpf]);
 
-            if ($inscricao->exists && $inscricao->status !== 'Recusado') {
+            if ($inscricao->exists && $inscricao->status !== 'Rejeitado') {
                 $this->ignorar('Inscrições recusadas', "{$rotulo}: já há inscrição em andamento aqui com o mesmo CPF, mantida.");
 
                 continue;
@@ -621,7 +621,8 @@ class ImportacaoUnibus1
                 'number' => $this->texto($origem->number),
                 'father_name' => $this->texto($origem->father_name),
                 'mother_name' => $this->texto($origem->mother_name),
-                'status' => 'Recusado',
+                // Mesmo status da rejeicao feita aqui (InscricaoService).
+                'status' => 'Rejeitado',
                 'observation' => implode("\n", array_filter([
                     $this->texto($origem->motivo_recusa),
                     $outra !== null ? "Instituição informada: {$outra}." : null,
