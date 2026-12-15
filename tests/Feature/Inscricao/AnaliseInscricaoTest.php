@@ -6,10 +6,13 @@ use App\Models\Estudante;
 use App\Models\Inscricao;
 use App\Models\InscricaoDocumento;
 use App\Models\InscricaoInstituicoes;
+use App\Models\RegistroAuditoria;
 use App\Models\Role;
 use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
+use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Notification;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -70,6 +73,44 @@ class AnaliseInscricaoTest extends TestCase
         $this->assertSame('Aprovado', $estudante->status);
         $this->assertSame('Ativo', $estudante->situacao);
         $this->assertSame($inscricao->cpf, $estudante->cpf);
+    }
+
+    public function test_aprovacao_cria_o_acesso_ao_portal_e_envia_o_link(): void
+    {
+        Notification::fake();
+        $this->autenticarComo('gestor');
+        $inscricao = $this->inscricaoCompleta();
+
+        $mensagem = $this->putJson("/api/inscricoes/analise/{$inscricao->id}", ['decisao' => 'Aprovado'])
+            ->assertOk()
+            ->json('message');
+
+        $estudante = Estudante::where('inscricao_id', $inscricao->id)->firstOrFail();
+        $conta = $estudante->user;
+
+        $this->assertNotNull($conta, 'Todo estudante aprovado precisa do acesso: a gestora nao cria um a um.');
+        $this->assertSame(['estudante'], $conta->roleTitles());
+        Notification::assertSentTo($conta, ResetPassword::class);
+        $this->assertStringContainsString('Acesso ao portal criado', $mensagem);
+        $this->assertTrue(RegistroAuditoria::where('acao', 'estudante.conta.criar')->where('user_id', auth()->id())->exists());
+    }
+
+    public function test_aprovacao_segue_quando_o_email_ja_e_de_outra_conta(): void
+    {
+        Notification::fake();
+        $this->autenticarComo('gestor');
+        $inscricao = $this->inscricaoCompleta();
+        User::factory()->create(['email' => $inscricao->email]);
+
+        $mensagem = $this->putJson("/api/inscricoes/analise/{$inscricao->id}", ['decisao' => 'Aprovado'])
+            ->assertOk()
+            ->json('message');
+
+        $estudante = Estudante::where('inscricao_id', $inscricao->id)->firstOrFail();
+        $this->assertSame('Ativo', $estudante->situacao, 'O problema da conta nao desfaz a aprovacao.');
+        $this->assertNull($estudante->user_id);
+        $this->assertStringContainsString('não foi criado', $mensagem);
+        Notification::assertNothingSent();
     }
 
     public function test_aprovacao_de_inscricao_sem_dados_institucionais_e_recusada(): void

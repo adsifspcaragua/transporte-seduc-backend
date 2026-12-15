@@ -5,6 +5,8 @@ namespace App\Services\Inscricao;
 use App\Http\Resources\Inscricao\InscricaoResource;
 use App\Models\Estudante;
 use App\Models\Inscricao;
+use App\Models\User;
+use App\Services\Estudante\ContaEstudanteService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
@@ -13,7 +15,10 @@ use Throwable;
 
 class InscricaoService
 {
-    public function __construct(private readonly InscricaoStatusService $statusService) {}
+    public function __construct(
+        private readonly InscricaoStatusService $statusService,
+        private readonly ContaEstudanteService $contas,
+    ) {}
 
     public function index(): JsonResponse|AnonymousResourceCollection
     {
@@ -143,12 +148,12 @@ class InscricaoService
      * Registra a decisão da responsável sobre uma inscrição da lista de espera.
      *
      * Aprovar cria (ou atualiza) o estudante correspondente, que passa a estar
-     * apto ao benefício; recusar guarda o motivo e inativa o estudante caso ele
-     * já existisse.
+     * apto ao benefício, e cria o acesso dele ao portal; recusar guarda o motivo
+     * e inativa o estudante caso ele já existisse.
      *
      * @param  array<string, mixed>  $data
      */
-    public function analiseInscricao(string $id, array $data): JsonResponse
+    public function analiseInscricao(string $id, array $data, ?User $responsavel = null): JsonResponse
     {
         try {
             $inscricao = Inscricao::with([
@@ -231,7 +236,7 @@ class InscricaoService
                 ], 422);
             }
 
-            DB::transaction(function () use ($inscricao, $dadosInstitucionais, $instituicaoId) {
+            $estudante = DB::transaction(function () use ($inscricao, $dadosInstitucionais, $instituicaoId) {
                 $inscricao->update([
                     'status' => 'Aprovado',
                     'observation' => null,
@@ -259,17 +264,17 @@ class InscricaoService
                 if ($inscricao->estudante) {
                     $inscricao->estudante->update($estudanteData);
 
-                    return;
+                    return $inscricao->estudante;
                 }
 
-                Estudante::create([
+                return Estudante::create([
                     ...$estudanteData,
                     'inscricao_id' => $inscricao->id,
                 ]);
             });
 
             return response()->json([
-                'message' => 'Inscrição aprovada',
+                'message' => 'Inscrição aprovada'.$this->criarAcesso($responsavel, $estudante),
             ], 200);
         } catch (Throwable $ex) {
             report($ex);
@@ -278,5 +283,32 @@ class InscricaoService
                 'message' => 'Falha ao registrar decisão',
             ], 500);
         }
+    }
+
+    /**
+     * Todo estudante aprovado precisa do acesso ao portal. Um problema aqui nao
+     * desfaz a aprovacao: a ficha do estudante mostra o botao para tentar de novo.
+     */
+    private function criarAcesso(?User $responsavel, Estudante $estudante): string
+    {
+        try {
+            $conta = $this->contas->garantir($responsavel, $estudante);
+        } catch (Throwable $e) {
+            report($e);
+
+            return '. Não foi possível criar o acesso ao portal; tente pela ficha do estudante.';
+        }
+
+        if ($conta['motivo'] === ContaEstudanteService::TEM_CONTA) {
+            return '.';
+        }
+
+        if ($conta['motivo'] !== null) {
+            return '. O acesso ao portal não foi criado: '.ContaEstudanteService::MOTIVOS[$conta['motivo']][1];
+        }
+
+        return $conta['convite_enviado']
+            ? '. Acesso ao portal criado e link para definir a senha enviado ao e-mail do estudante.'
+            : '. Acesso ao portal criado, mas o e-mail não saiu: o estudante pode usar "Esqueci minha senha".';
     }
 }
