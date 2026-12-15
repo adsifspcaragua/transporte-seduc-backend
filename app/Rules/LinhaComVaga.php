@@ -13,9 +13,10 @@ use Illuminate\Contracts\Validation\ValidationRule;
  * A capacidade da linha existia como numero no cadastro, mas nada a verificava:
  * dava para colocar mais estudantes do que o onibus comporta.
  *
- * So estudantes ativos ocupam vaga; inativo nao anda de onibus. E o proprio
- * estudante nao conta contra si mesmo, senao salvar o cadastro de quem ja esta
- * na linha cheia seria recusado sem que nada tivesse mudado.
+ * So estudantes ativos ocupam vaga; inativo nao anda de onibus. Quem ja esta
+ * ativo na linha nao e barrado: a regra so vale para quem entra. Sem isso, numa
+ * linha acima da capacidade (o UNIBUS 1 nao tinha limite e veio assim) nenhum
+ * cadastro dela poderia ser salvo, nem para corrigir um telefone.
  */
 class LinhaComVaga implements ValidationRule
 {
@@ -31,6 +32,15 @@ class LinhaComVaga implements ValidationRule
 
         if (! $linha) {
             return; // A regra `exists` cuida da linha inexistente.
+        }
+
+        $jaEstaNaLinha = $this->estudanteId !== null && Estudante::whereKey($this->estudanteId)
+            ->where('linha_id', $linha->id)
+            ->where('situacao', 'Ativo')
+            ->exists();
+
+        if ($jaEstaNaLinha) {
+            return;
         }
 
         $ocupacao = Estudante::where('linha_id', $linha->id)

@@ -73,6 +73,31 @@ class LinhaCapacidadeTest extends TestCase
         $this->assertSame($linha->id, $estudante->refresh()->linha_id);
     }
 
+    public function test_linha_acima_da_capacidade_nao_trava_quem_ja_esta_nela(): void
+    {
+        // Veio assim do UNIBUS 1, que nao tinha limite: 3 ativos numa linha de 2.
+        $linha = $this->linhaCom(capacidade: 2, ativos: 2);
+        $estudante = Estudante::factory()->create(['linha_id' => $linha->id, 'situacao' => 'Ativo']);
+
+        $this->putJson("/api/estudantes/{$estudante->id}", ['linha_id' => $linha->id, 'phone' => '12991234567'])
+            ->assertOk();
+
+        $novo = Estudante::factory()->create(['situacao' => 'Ativo']);
+        $this->putJson("/api/estudantes/{$novo->id}", ['linha_id' => $linha->id])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('linha_id');
+    }
+
+    public function test_inativo_que_volta_para_linha_cheia_e_barrado(): void
+    {
+        $linha = $this->linhaCom(capacidade: 1, ativos: 1);
+        $estudante = Estudante::factory()->create(['linha_id' => $linha->id, 'situacao' => 'Inativo']);
+
+        $this->putJson("/api/estudantes/{$estudante->id}", ['linha_id' => $linha->id, 'situacao' => 'Ativo'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('linha_id');
+    }
+
     public function test_estudante_inativo_nao_ocupa_vaga(): void
     {
         $linha = Linha::factory()->create(['max_capacity' => 1]);
