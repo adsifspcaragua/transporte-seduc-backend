@@ -4,6 +4,7 @@ use App\Models\CodigoAcesso;
 use App\Models\CodigoVerificacao;
 use App\Models\DesafioDispositivo;
 use App\Models\TentativaPresenca;
+use App\Services\Importacao\ImportacaoUnibus1;
 use App\Services\Viagem\CargaInicialPresenca;
 use App\Services\Viagem\GeradorViagens;
 use App\Support\HorarioLocal;
@@ -58,6 +59,37 @@ Artisan::command('presenca:carga-inicial {--vans : Cria uma van com QR para cada
         }
     }
 })->purpose('Prepara horários, viagens e (opcionalmente) vans para a presença por QR');
+
+// Traz os dados do UNIBUS 1 (sistema anterior). Pode rodar de novo ate a troca:
+// acha cada registro pela chave natural (CPF, nome da linha...), sem duplicar.
+// Sem --gravar so simula: faz tudo, mostra o resultado e desfaz.
+Artisan::command('unibus1:importar {--gravar : Grava de verdade e copia os arquivos} {--capacidade=44 : Capacidade das linhas criadas agora}', function (ImportacaoUnibus1 $importacao) {
+    $gravar = (bool) $this->option('gravar');
+    $resultado = $importacao->executar($gravar, max(1, (int) $this->option('capacidade')));
+
+    $this->table(
+        ['Item', 'Criados', 'Atualizados', 'Sem mudança', 'Ignorados'],
+        collect($resultado['contagem'])->map(fn (array $total, string $item) => [
+            $item,
+            $total['criados'],
+            $total['atualizados'],
+            $total['sem_mudanca'],
+            $total['ignorados'],
+        ])->values()->all(),
+    );
+
+    if ($gravar) {
+        $this->line("Arquivos: {$resultado['arquivos']['copiados']} copiado(s), {$resultado['arquivos']['ja_existiam']} já existia(m).");
+    }
+
+    foreach ($resultado['avisos'] as $aviso) {
+        $this->warn($aviso);
+    }
+
+    $this->info($gravar
+        ? 'Importação gravada.'
+        : 'Simulação: nada foi gravado nem copiado. Rode com --gravar para importar.');
+})->purpose('Importa linhas, instituições, estudantes, recadastros e inscrições recusadas do UNIBUS 1');
 
 Schedule::command('viagens:gerar')->dailyAt('00:10')->timezone(config('presenca.fuso'));
 
