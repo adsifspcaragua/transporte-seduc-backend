@@ -99,7 +99,7 @@ class ImportacaoUnibus1Test extends TestCase
         $this->assertSame('12991234567', $estudante->phone);
         $this->assertSame('Linha 14', Linha::find($estudante->linha_id)->name);
         $this->assertSame('UNIP', $estudante->instituicao->name);
-        $this->assertSame('2026-07-16', $estudante->created_at->toDateString());
+        $this->assertSame('2026-07-16 03:00:00', $estudante->getRawOriginal('created_at'), 'Hora de Brasilia vira UTC.');
 
         $inscricao = $estudante->inscricao;
         $this->assertSame('Aprovado', $inscricao->status);
@@ -109,6 +109,9 @@ class ImportacaoUnibus1Test extends TestCase
         $this->assertSame(2, (int) $academico->shift);
         $this->assertSame('2029-12-31', (string) $academico->expected_completion);
         $this->assertSame('Medicina Veterinária', $academico->course);
+        $this->assertSame('50% prouni', $academico->scholarship_type);
+        $this->assertSame('11665000', $inscricao->cep);
+        $this->assertSame('Caraguatatuba', $inscricao->city);
         $this->assertSame([1, 2, 3], $academico->days_of_week);
 
         $this->assertTrue(Curso::where('name', 'Medicina Veterinária')->exists());
@@ -131,6 +134,7 @@ class ImportacaoUnibus1Test extends TestCase
 
         $solicitacao = SolicitacaoReecadastro::firstOrFail();
         $this->assertSame('Aprovado', $solicitacao->status);
+        $this->assertSame('2026-07-20 13:00:00', $solicitacao->getRawOriginal('enviada_em'), 'Hora de Brasilia vira UTC.');
         $this->assertNotNull($solicitacao->analisado_em);
         $this->assertStringContainsString('no nome de terceiros', $solicitacao->observacoes);
 
@@ -202,7 +206,7 @@ class ImportacaoUnibus1Test extends TestCase
     {
         $this->estudanteOrigem(['phone' => '(98) 12345-67']);
         $this->estudanteOrigem(['cpf' => '111.444.777-35', 'email' => 'Joao@icloud', 'phone' => '91234-5678;  3882-1234']);
-        $this->estudanteOrigem(['cpf' => '390.533.447-05', 'email' => 'ana@exemplo.com', 'phone' => '(77) 9123-4567']);
+        $this->estudanteOrigem(['cpf' => '390.533.447-05', 'email' => 'ana@exemplo.com', 'phone' => '(77) 9123-4567', 'has_scholarship' => false, 'scholarship_type' => 'Não', 'address' => 'Rua sem CEP, 5']);
         $this->estudanteOrigem(['cpf' => '153.509.460-56', 'email' => 'bia@exemplo.com', 'phone' => '(98) 12345-6798']);
 
         $resultado = $this->importar();
@@ -215,7 +219,10 @@ class ImportacaoUnibus1Test extends TestCase
         $this->assertSame('joao@icloud.com', $joao->inscricao->email);
         $this->assertStringContainsString('Outro telefone: (12) 3882-1234.', $joao->observation);
 
-        $this->assertSame('77991234567', Estudante::where('cpf', '39053344705')->value('phone'), 'Celular antigo: ganha o nono digito.');
+        $ana = Estudante::where('cpf', '39053344705')->firstOrFail();
+        $this->assertSame('77991234567', $ana->phone, 'Celular antigo: ganha o nono digito.');
+        $this->assertNull($ana->inscricao->inscricao_instituicao->scholarship_type, 'Sem bolsa: o "Não" do UNIBUS 1 nao vira tipo de bolsa.');
+        $this->assertNull($ana->inscricao->cep);
         $this->assertSame('98123456798', Estudante::where('cpf', '15350946056')->value('phone'), 'Sem correcao segura: fica como estava.');
 
         $this->assertContains('1 e-mail(s) com domínio incompleto corrigido(s) (ex.: @icloud para @icloud.com).', $resultado['avisos']);
@@ -285,7 +292,7 @@ class ImportacaoUnibus1Test extends TestCase
             'cpf' => '529.982.247-25',
             'birth_date' => '2004-05-10',
             'phone' => '(12) 99123-4567',
-            'address' => 'Rua das Flores, 10, Centro',
+            'address' => 'R: das Flores, 10 - Centro CEP: 11.665-000',
             'father_name' => 'José da Silva',
             'mother_name' => 'Ana da Silva',
             'course' => 'Medicina Veterinária',

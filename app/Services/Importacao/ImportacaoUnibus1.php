@@ -63,6 +63,12 @@ class ImportacaoUnibus1
         'pending' => 'Pendente',
     ];
 
+    /** O UNIBUS 1 grava a hora de Brasilia (APP_TIMEZONE de la); este banco guarda UTC. */
+    private const FUSO_ORIGEM = 'America/Sao_Paulo';
+
+    /** CEPs de Caraguatatuba: o UNIBUS 1 nao tem a cidade, so o endereco em texto. */
+    private const CEP_CARAGUATATUBA = [11660, 11679];
+
     /** DDD de Caraguatatuba: o do numero salvo sem DDD no UNIBUS 1. */
     private const DDD_PADRAO = '12';
 
@@ -325,6 +331,8 @@ class ImportacaoUnibus1
             ])));
 
             $inscricao = Inscricao::firstOrNew(['cpf' => $cpf]);
+            // So preenche o que o texto do endereco traz: nao apaga o que ja existe.
+            $inscricao->fill(array_filter($this->cepECidade($origem->address)));
             $inscricao->fill([
                 'name' => trim($origem->name),
                 'rg' => $this->texto($origem->rg),
@@ -353,7 +361,8 @@ class ImportacaoUnibus1
                 'used_transport' => 1,
                 'days_of_week' => $dias,
                 'has_scholarship' => $origem->has_scholarship ? 1 : 0,
-                'scholarship_type' => $this->texto($origem->scholarship_type),
+                // O UNIBUS 1 aceitava "Não" como tipo de bolsa de quem nao tem bolsa.
+                'scholarship_type' => $origem->has_scholarship ? $this->texto($origem->scholarship_type) : null,
                 'instituicao_id' => $instituicaoId,
             ]);
             $this->datas($academico, $origem);
@@ -442,8 +451,8 @@ class ImportacaoUnibus1
                 'prazo_cronograma' => (bool) $origem->prazo_cronograma,
                 'aceite_veracidade' => (bool) $origem->aceite_veracidade,
                 'aceite_ciencia' => (bool) $origem->aceite_ciencia,
-                'enviada_em' => $enviadaEm,
-                'analisado_em' => in_array($status, ['Aprovado', 'Rejeitado'], true) ? $origem->updated_at : null,
+                'enviada_em' => $this->utc($enviadaEm),
+                'analisado_em' => in_array($status, ['Aprovado', 'Rejeitado'], true) ? $this->utc($origem->updated_at) : null,
             ]);
             $this->datas($solicitacao, $origem);
             $this->salvar('Recadastros', $solicitacao);
@@ -653,9 +662,9 @@ class ImportacaoUnibus1
             return;
         }
 
-        $criado = $origem->created_at ?? null;
+        $criado = $this->utc($origem->created_at ?? null);
         $model->created_at = $criado ?? now();
-        $model->updated_at = $origem->updated_at ?? $criado ?? now();
+        $model->updated_at = $this->utc($origem->updated_at ?? null) ?? $criado ?? now();
     }
 
     private function contar(string $item, string $tipo): void
@@ -827,6 +836,27 @@ class ImportacaoUnibus1
         $ano = trim((string) $ano);
 
         return preg_match('/^\d{4}$/', $ano) ? "{$ano}-12-31" : null;
+    }
+
+    private function utc(?string $data): ?Carbon
+    {
+        return $data === null ? null : Carbon::parse($data, self::FUSO_ORIGEM)->utc();
+    }
+
+    /**
+     * @return array{cep: ?string, city: ?string}
+     */
+    private function cepECidade(?string $endereco): array
+    {
+        if (! preg_match('/(?<!\d)(\d{2})\.?(\d{3})-?(\d{3})(?!\d)/', (string) $endereco, $partes)) {
+            return ['cep' => null, 'city' => null];
+        }
+
+        $cep = $partes[1].$partes[2].$partes[3];
+        [$de, $ate] = self::CEP_CARAGUATATUBA;
+        $faixa = (int) substr($cep, 0, 5);
+
+        return ['cep' => $cep, 'city' => $faixa >= $de && $faixa <= $ate ? 'Caraguatatuba' : null];
     }
 
     private function periodoDe(string $data): string
