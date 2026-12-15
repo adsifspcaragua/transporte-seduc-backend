@@ -179,6 +179,21 @@ class LoginComVerificacaoTest extends TestCase
         $this->assertSame(5, $this->totalDeCodigosEnviados());
     }
 
+    public function test_troca_de_senha_invalida_o_reenvio_de_desafio_anterior(): void
+    {
+        $user = $this->conta(['mfa_canal' => 'email']);
+        $desafio = $this->pedirToken()->assertStatus(202)->json('data.desafio_id');
+
+        $this->actingAs($user)->putJson('/api/me/password', [
+            'current_password' => 'senha-certa',
+            'password' => 'uma nova senha',
+            'password_confirmation' => 'uma nova senha',
+        ])->assertOk();
+
+        $this->postJson('/api/auth/mfa/reenviar', ['desafio_id' => $desafio])->assertUnprocessable();
+        $this->assertSame(1, $this->totalDeCodigosEnviados());
+    }
+
     public function test_conta_inativada_depois_da_senha_nao_entra_com_o_codigo(): void
     {
         $user = $this->conta(['mfa_canal' => 'email']);

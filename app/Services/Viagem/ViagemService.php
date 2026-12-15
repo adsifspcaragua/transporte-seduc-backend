@@ -28,6 +28,7 @@ class ViagemService
      */
     public function index(array $filtros): AnonymousResourceCollection
     {
+        $search = trim($filtros['search'] ?? '');
         $viagens = Viagem::with(['linha:id,name', 'veiculo:id,identificacao,placa'])
             ->withCount('presencas')
             ->when($filtros['data'] ?? null, fn ($q, $data) => $q->whereDate('data', $data))
@@ -37,8 +38,18 @@ class ViagemService
             ->when($filtros['veiculo_id'] ?? null, fn ($q, $id) => $q->where('veiculo_id', $id))
             ->when($filtros['status'] ?? null, fn ($q, $status) => $q->where('status', $status))
             ->when($filtros['sentido'] ?? null, fn ($q, $sentido) => $q->where('sentido', $sentido))
+            ->when($search !== '', function ($query) use ($search) {
+                $term = '%'.addcslashes($search, '%_\\').'%';
+                $query->where(function ($query) use ($term) {
+                    $query->whereHas('linha', fn ($linha) => $linha->where('name', 'like', $term))
+                        ->orWhereHas('veiculo', fn ($veiculo) => $veiculo->where('identificacao', 'like', $term)
+                            ->orWhere('placa', 'like', $term));
+                });
+            })
             ->orderBy('janela_inicio')
-            ->paginate($filtros['per_page'] ?? 15);
+            ->orderBy('id')
+            ->paginate($filtros['per_page'] ?? 15)
+            ->withQueryString();
 
         return ViagemResource::collection($viagens);
     }

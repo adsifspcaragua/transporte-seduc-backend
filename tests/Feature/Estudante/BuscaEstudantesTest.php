@@ -3,6 +3,7 @@
 namespace Tests\Feature\Estudante;
 
 use App\Models\Estudante;
+use App\Models\Instituicao;
 use App\Models\Role;
 use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
@@ -30,6 +31,18 @@ class BuscaEstudantesTest extends TestCase
         $this->getJson('/api/estudantes?search=Ana&per_page=15&page=2')
             ->assertOk()->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.name', 'Ana Silva')->assertJsonPath('meta.total', 16);
+    }
+
+    public function test_busca_geral_filtra_por_instituicao_antes_de_paginar(): void
+    {
+        Estudante::factory()->count(15)->create();
+        $instituicao = Instituicao::create(['name' => 'Universidade Campus Central']);
+        $estudante = Estudante::factory()->create(['instituicao_id' => $instituicao->id]);
+
+        $this->getJson('/api/estudantes?q=Campus&per_page=15')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.id', $estudante->id);
     }
 
     public function test_busca_vazia_de_resultados_preserva_paginacao(): void

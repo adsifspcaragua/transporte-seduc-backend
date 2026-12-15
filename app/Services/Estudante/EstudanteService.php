@@ -20,17 +20,34 @@ class EstudanteService
 {
     public function __construct(private readonly AuditoriaService $auditoria) {}
 
-    public function index(int $perPage = 10, string $search = ''): JsonResponse|AnonymousResourceCollection
+    public function index(int $perPage = 10, string $search = '', string $generalSearch = ''): JsonResponse|AnonymousResourceCollection
     {
         $allowedPerPage = [10, 15, 20, 30];
         $perPage = in_array($perPage, $allowedPerPage, true) ? $perPage : 10;
 
         $estudantes = Estudante::with(['inscricao.inscricao_instituicao', 'inscricao.inscricao_documentos'])
             ->when($search !== '', fn ($query) => $query->where('name', 'like', '%'.addcslashes($search, '%_\\').'%'))
+            ->when($generalSearch !== '', function ($query) use ($generalSearch) {
+                $term = '%'.addcslashes($generalSearch, '%_\\').'%';
+                $query->where(function ($query) use ($term) {
+                    $query->where('name', 'like', $term)
+                        ->orWhere('email', 'like', $term)
+                        ->orWhere('status', 'like', $term)
+                        ->orWhere('situacao', 'like', $term)
+                        ->orWhereRelation('linha', 'name', 'like', $term)
+                        ->orWhereRelation('instituicao', 'name', 'like', $term)
+                        ->orWhereHas('inscricao.inscricao_instituicao', fn ($dados) => $dados->where('course', 'like', $term)
+                            ->orWhere('semester', 'like', $term)
+                            ->orWhereRelation('instituicao', 'name', 'like', $term))
+                        ->orWhere(fn ($q) => $q->whereNull('name')->whereRelation('inscricao', 'name', 'like', $term))
+                        ->orWhere(fn ($q) => $q->whereNull('email')->whereRelation('inscricao', 'email', 'like', $term));
+                });
+            })
             ->orderBy('id')
-            ->paginate($perPage);
+            ->paginate($perPage)
+            ->withQueryString();
 
-        if ($estudantes->isEmpty() && $search === '') {
+        if ($estudantes->isEmpty() && $search === '' && $generalSearch === '') {
             return response()->json(['message' => 'Nenhum estudante cadastrado'], 200);
         }
 

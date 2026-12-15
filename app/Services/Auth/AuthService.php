@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 use Laravel\Sanctum\TransientToken;
 
 class AuthService
@@ -21,14 +22,21 @@ class AuthService
 
     public function login(Request $request): JsonResponse
     {
-        $result = $this->resolveAuthenticatedUser($request);
+        $portal = $request->validate([
+            'portal' => ['sometimes', 'required', Rule::in(['administrativo', 'estudante'])],
+        ])['portal'] ?? null;
+        $result = $this->resolveAuthenticatedUser($request, $portal !== null);
 
         if ($result instanceof JsonResponse) {
             return $result;
         }
 
+        if ($recusa = $this->recusarPortal($result, $portal)) {
+            return $recusa;
+        }
+
         if ($result->mfa_canal !== null) {
-            return $this->desafiar($result, 'sessao', null);
+            return $this->desafiar($result, 'sessao', null, $portal);
         }
 
         Auth::guard('web')->login($result);
@@ -100,6 +108,10 @@ class AuthService
             ], 403);
         }
 
+        if ($recusa = $this->recusarPortal($user, $registro->contexto['portal'] ?? null)) {
+            return $recusa;
+        }
+
         if (! $sessao) {
             return $this->emitirToken($user, (string) ($registro->contexto['dispositivo'] ?? 'insomnia'));
         }
@@ -129,7 +141,12 @@ class AuthService
             ], 422);
         }
 
-        return $this->desafiar($registro->user, (string) ($registro->contexto['modo'] ?? 'token'), $registro->contexto['dispositivo'] ?? null);
+        $portal = $registro->contexto['portal'] ?? null;
+        if ($recusa = $this->recusarPortal($registro->user, $portal)) {
+            return $recusa;
+        }
+
+        return $this->desafiar($registro->user, (string) ($registro->contexto['modo'] ?? 'token'), $registro->contexto['dispositivo'] ?? null, $portal);
     }
 
     public function logout(Request $request): JsonResponse
@@ -172,13 +189,25 @@ class AuthService
      * Senha certa com a verificacao em duas etapas ligada: envia o codigo e
      * devolve o desafio, sem sessao nem token ainda.
      */
-    private function desafiar(User $user, string $modo, ?string $dispositivo): JsonResponse
+    private function desafiar(User $user, string $modo, ?string $dispositivo, ?string $portal = null): JsonResponse
     {
         $contexto = ['modo' => $modo, 'dispositivo' => $dispositivo];
+        if ($portal !== null) {
+            $contexto['portal'] = $portal;
+        }
+
         $registro = $this->codigos->recente($user, CodigoVerificacao::LOGIN);
 
         if ($registro) {
-            $registro->update(['contexto' => $contexto]);
+            if (($registro->contexto['modo'] ?? null) !== $modo || ($registro->contexto['portal'] ?? null) !== $portal) {
+                return response()->json([
+                    'message' => 'Já existe um código de entrada recente. Aguarde um minuto e tente novamente.',
+                ], 429)->header('Retry-After', (string) CodigoVerificacaoService::INTERVALO_SEGUNDOS);
+            }
+
+            if ($modo === 'token') {
+                $registro->update(['contexto' => $contexto]);
+            }
         } else {
             if ($this->codigos->excedeuLimite($user, CodigoVerificacao::LOGIN)) {
                 return response()->json([
@@ -209,6 +238,7 @@ class AuthService
     {
         return CodigoVerificacao::where('public_id', $publicId)
             ->where('finalidade', CodigoVerificacao::LOGIN)
+            ->whereNull('usado_em')
             ->with('user')
             ->first();
     }
@@ -236,7 +266,30 @@ class AuthService
         ], 200);
     }
 
-    private function resolveAuthenticatedUser(Request $request): User|JsonResponse
+    private function recusarPortal(User $user, ?string $portal): ?JsonResponse
+    {
+        if ($portal === null) {
+            return null;
+        }
+
+        $permitido = $user->portalDeAcesso();
+        if ($portal === $permitido) {
+            return null;
+        }
+
+        return response()->json([
+            'message' => match ($permitido) {
+                'estudante' => 'Esta conta tem acesso ao Portal do Estudante.',
+                'administrativo' => 'Esta conta tem acesso ao portal administrativo.',
+                default => $portal === 'estudante'
+                    ? 'Esta conta não tem acesso ao Portal do Estudante. Procure a equipe do transporte universitário.'
+                    : 'Esta conta não tem acesso ao portal administrativo.',
+            },
+            'portal' => $permitido,
+        ], 403);
+    }
+
+    private function resolveAuthenticatedUser(Request $request, bool $somenteCpf = false): User|JsonResponse
     {
         $validator = Validator::make(
             $request->all(),
@@ -246,26 +299,34 @@ class AuthService
                 'device_name' => ['nullable', 'string', 'max:255'],
             ],
             [
-                'login.required' => 'Informe o e-mail ou CPF.',
+                'login.required' => $somenteCpf ? 'Informe o CPF.' : 'Informe o e-mail ou CPF.',
                 'password.required' => 'Informe a senha.',
             ]
         );
 
-        $validator->after(function ($validator) use ($request) {
+        $validator->after(function ($validator) use ($request, $somenteCpf) {
+            if ($validator->errors()->has('login')) {
+                return;
+            }
+
             $login = trim((string) $request->input('login', ''));
             $cpf = preg_replace('/\D/', '', $login);
-
             $isEmail = filter_var($login, FILTER_VALIDATE_EMAIL) !== false;
-            $isCpf = strlen($cpf) === 11;
 
-            if (! $isEmail && ! $isCpf) {
-                $validator->errors()->add('login', 'Informe um e-mail válido ou um CPF válido.');
+            if ($isEmail && ! $somenteCpf) {
+                return;
+            }
+
+            if ($somenteCpf && ($isEmail || ! preg_match('/^[\d.\-\s]+$/', $login))) {
+                $validator->errors()->add('login', 'Informe um CPF válido.');
 
                 return;
             }
 
-            if ($isCpf && ! $this->isValidCpf($cpf)) {
-                $validator->errors()->add('login', 'Informe um CPF válido.');
+            if (! $this->isValidCpf($cpf)) {
+                $validator->errors()->add('login', ! $somenteCpf && strlen($cpf) !== 11
+                    ? 'Informe um e-mail válido ou um CPF válido.'
+                    : 'Informe um CPF válido.');
             }
         });
 

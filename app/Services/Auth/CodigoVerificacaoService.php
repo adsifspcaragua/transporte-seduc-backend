@@ -7,6 +7,7 @@ use App\Mail\Seguranca\CodigoVerificacaoMail;
 use App\Models\CodigoVerificacao;
 use App\Models\User;
 use App\Support\Contato;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 
@@ -79,10 +80,17 @@ class CodigoVerificacaoService
         $registro->codigo_hash = $this->hash($registro->public_id, $codigo);
         $registro->save();
 
-        if ($canal === CodigoVerificacao::SMS) {
-            EnviarSms::dispatch($destino, $this->mensagemSms($codigo, $finalidade));
+        $enviar = function () use ($canal, $destino, $codigo, $finalidade) {
+            if ($canal === CodigoVerificacao::SMS) {
+                EnviarSms::dispatch($destino, $this->mensagemSms($codigo, $finalidade));
+            } else {
+                Mail::to($destino)->queue(new CodigoVerificacaoMail($codigo, $finalidade, self::VALIDADE_MINUTOS));
+            }
+        };
+        if (in_array($finalidade, [CodigoVerificacao::ALTERAR_EMAIL, CodigoVerificacao::ALTERAR_TELEFONE], true)) {
+            DB::afterCommit($enviar);
         } else {
-            Mail::to($destino)->queue(new CodigoVerificacaoMail($codigo, $finalidade, self::VALIDADE_MINUTOS));
+            $enviar();
         }
 
         return $registro;
@@ -124,6 +132,23 @@ class CodigoVerificacaoService
     }
 
     /**
+     * Confere uma alteração de contato sob o bloqueio da conta. O perfil
+     * consome os códigos juntos quando todas as verificações são bem-sucedidas.
+     */
+    public function verificar(CodigoVerificacao $registro, string $codigo): bool
+    {
+        if (! $registro->pendente() || $registro->tentativas >= self::MAXIMO_TENTATIVAS) {
+            return false;
+        }
+        if (hash_equals($registro->codigo_hash, $this->hash($registro->public_id, $codigo))) {
+            return true;
+        }
+        $registro->increment('tentativas');
+
+        return false;
+    }
+
+    /**
      * Os dados que o cliente mostra ao pedir o codigo.
      *
      * @return array{canal: string, destino_mascarado: string, validade_minutos: int, reenvio_em_segundos: int}
@@ -148,6 +173,7 @@ class CodigoVerificacaoService
     private function mensagemSms(string $codigo, string $finalidade): string
     {
         $acao = match ($finalidade) {
+            CodigoVerificacao::ALTERAR_TELEFONE => 'confirmar seu novo telefone',
             CodigoVerificacao::REDEFINIR_SENHA => 'redefinir sua senha',
             CodigoVerificacao::ATIVAR_MFA => 'ativar a verificação em duas etapas',
             default => 'entrar no sistema',

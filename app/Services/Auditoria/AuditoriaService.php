@@ -39,13 +39,16 @@ class AuditoriaService
      */
     public function index(array $filtros): AnonymousResourceCollection
     {
+        $name = trim($filtros['user_name'] ?? '');
         $registros = RegistroAuditoria::with('user:id,name')
             ->when($filtros['acao'] ?? null, fn ($q, $acao) => $q->where('acao', 'like', $acao.'%'))
             ->when($filtros['user_id'] ?? null, fn ($q, $userId) => $q->where('user_id', $userId))
+            ->when($name !== '', fn ($q) => $q->whereHas('user', fn ($user) => $user->where('name', 'like', '%'.addcslashes($name, '%_\\').'%')))
             ->when($filtros['de'] ?? null, fn ($q, $de) => $q->where('created_at', '>=', HorarioLocal::inicioDoDia($de)))
             ->when($filtros['ate'] ?? null, fn ($q, $ate) => $q->where('created_at', '<', HorarioLocal::inicioDoDia(Carbon::parse($ate)->addDay())))
             ->orderByDesc('id')
-            ->paginate($filtros['per_page'] ?? 15);
+            ->paginate($filtros['per_page'] ?? 15)
+            ->withQueryString();
 
         return RegistroAuditoriaResource::collection($registros);
     }

@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Models\User;
 use App\Services\Presenca\Geocerca\PoliticaGeocerca;
 use App\Services\Presenca\Geocerca\PontosFixos;
 use App\Services\Sms\EnviadorSms;
@@ -57,10 +58,15 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('dispositivo', fn (Request $request) => Limit::perMinute(10)->by('dispositivo:'.($request->user()?->id ?: $request->ip())));
 
         // O link de redefinição aponta para o frontend (SPA), não para uma rota web do Laravel.
-        ResetPassword::createUrlUsing(function ($notifiable, string $token) {
+        ResetPassword::createUrlUsing(function (User $notifiable, string $token) {
             $base = rtrim((string) config('app.frontend_url'), '/');
+            $portal = $notifiable->portalDeAcesso();
 
-            return $base.'/reset-password?token='.$token.'&email='.urlencode($notifiable->getEmailForPasswordReset());
+            return $base.'/reset-password?'.http_build_query([
+                'token' => $token,
+                'email' => $notifiable->getEmailForPasswordReset(),
+                'portal' => $portal,
+            ]);
         });
     }
 }

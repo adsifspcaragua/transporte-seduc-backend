@@ -21,6 +21,10 @@ class CodigoVerificacao extends Model
 
     public const REDEFINIR_SENHA = 'redefinir_senha';
 
+    public const ALTERAR_EMAIL = 'alterar_email';
+
+    public const ALTERAR_TELEFONE = 'alterar_telefone';
+
     public const EMAIL = 'email';
 
     public const SMS = 'sms';

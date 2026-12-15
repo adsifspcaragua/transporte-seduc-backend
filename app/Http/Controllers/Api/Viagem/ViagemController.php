@@ -36,6 +36,7 @@ class ViagemController extends Controller
             'veiculo_id' => 'sometimes|integer',
             'status' => ['sometimes', Rule::in(Viagem::STATUS)],
             'sentido' => ['sometimes', Rule::in(HorarioViagem::SENTIDOS)],
+            'search' => 'sometimes|nullable|string|max:100',
             'per_page' => 'sometimes|integer|in:10,15,20,30,50',
         ]);
 

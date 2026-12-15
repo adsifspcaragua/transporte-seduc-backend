@@ -16,7 +16,7 @@ use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
 
 #[Fillable(['name', 'email', 'password'])]
-#[Hidden(['password', 'remember_token'])]
+#[Hidden(['password', 'remember_token', 'cpf_normalizado'])]
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
@@ -147,6 +147,25 @@ class User extends Authenticatable
             ->pluck('title')
             ->values()
             ->all();
+    }
+
+    public function perfilDeAcesso(): ?string
+    {
+        $permissoesSemRotaAdministrativa = ['presencas.registrar', 'frequencias.todas'];
+        if ($this->hasRole('admin') || array_diff($this->permissionTitles(), $permissoesSemRotaAdministrativa) !== []) {
+            return 'administrativo';
+        }
+
+        return $this->hasRole('estudante') && $this->hasPermission('presencas.registrar')
+            ? 'estudante'
+            : null;
+    }
+
+    public function portalDeAcesso(): ?string
+    {
+        $perfil = $this->perfilDeAcesso();
+
+        return $perfil === 'estudante' && ! $this->estudante()->exists() ? null : $perfil;
     }
 
     /**

@@ -26,6 +26,7 @@ class AuditoriaController extends Controller
         $filtros = $request->validate([
             'acao' => 'sometimes|string|max:60',
             'user_id' => 'sometimes|integer',
+            'user_name' => 'sometimes|nullable|string|max:100',
             'de' => 'sometimes|date_format:Y-m-d',
             'ate' => 'sometimes|date_format:Y-m-d',
             'per_page' => 'sometimes|integer|in:10,15,20,30',

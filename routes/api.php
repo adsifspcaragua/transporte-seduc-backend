@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\Auditoria\AuditoriaController;
 use App\Http\Controllers\Api\Auth\AuthController;
 use App\Http\Controllers\Api\Auth\PasswordResetController;
+use App\Http\Controllers\Api\Auth\ProfileController;
 use App\Http\Controllers\Api\Auth\VerificacaoDuasEtapasController;
 use App\Http\Controllers\Api\Curso\CursoController;
 use App\Http\Controllers\Api\DashboardController;
@@ -34,7 +35,6 @@ use App\Http\Controllers\Api\Viagem\PontoEmbarqueController;
 use App\Http\Controllers\Api\Viagem\ProgramacaoController;
 use App\Http\Controllers\Api\Viagem\VeiculoController;
 use App\Http\Controllers\Api\Viagem\ViagemController;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
 
@@ -114,19 +114,17 @@ Route::middleware(['auth:sanctum', 'conta.ativa'])->group(function () {
      *
      * @authenticated
      */
-    Route::get('/me', function (Request $request) {
-        try {
-            $user = $request->user();
-
-            return response()->json([
-                ...$user->toArray(),
-                'roles' => $user->roleTitles(),
-                'permissions' => $user->permissionTitles(),
-            ]);
-        } catch (Exception $e) {
-            return response()->json('Falha ao retornar usuário', 401);
-        }
-    });
+    Route::get('/me', [ProfileController::class, 'show']);
+    Route::patch('/me', [ProfileController::class, 'update'])->middleware('throttle:15,1,profile-update:');
+    Route::get('/me/institutions', [ProfileController::class, 'institutions']);
+    Route::post('/me/contact/{field}', [ProfileController::class, 'sendContactCode'])
+        ->whereIn('field', ['email', 'telefone'])->middleware('throttle:12,1,profile-contact:');
+    Route::get('/me/avatar', [ProfileController::class, 'showAvatar']);
+    Route::post('/me/avatar', [ProfileController::class, 'uploadAvatar'])->middleware('throttle:10,1,profile-avatar:');
+    Route::delete('/me/avatar', [ProfileController::class, 'removeAvatar']);
+    Route::get('/me/sessions', [ProfileController::class, 'sessions']);
+    Route::delete('/me/sessions/{reference}', [ProfileController::class, 'revokeSession'])->where('reference', '[a-f0-9]{64}');
+    Route::put('/me/password', [ProfileController::class, 'changePassword'])->middleware('throttle:5,1,profile-password:');
 
     // Tela inicial da equipe: contadores agregados, sem dado individual. O
     // estudante tambem faz login, mas esses numeros nao sao para ele.

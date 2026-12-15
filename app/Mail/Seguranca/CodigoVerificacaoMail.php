@@ -28,6 +28,7 @@ class CodigoVerificacaoMail extends Mailable implements ShouldBeEncrypted, Shoul
     {
         return new Envelope(
             subject: match ($this->finalidade) {
+                CodigoVerificacao::ALTERAR_EMAIL => 'Confirme o novo e-mail da sua conta UNIBUS',
                 CodigoVerificacao::REDEFINIR_SENHA => 'Código para redefinir sua senha',
                 CodigoVerificacao::ATIVAR_MFA => 'Código para ativar a verificação em duas etapas',
                 default => 'Seu código de acesso ao sistema',
@@ -41,6 +42,7 @@ class CodigoVerificacaoMail extends Mailable implements ShouldBeEncrypted, Shoul
             markdown: 'mail.seguranca.codigo',
             with: [
                 'acao' => match ($this->finalidade) {
+                    CodigoVerificacao::ALTERAR_EMAIL => 'confirmar seu novo e-mail',
                     CodigoVerificacao::REDEFINIR_SENHA => 'criar uma nova senha',
                     CodigoVerificacao::ATIVAR_MFA => 'ativar a verificação em duas etapas',
                     default => 'concluir a entrada no sistema',

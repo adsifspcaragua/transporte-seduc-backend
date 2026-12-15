@@ -25,6 +25,7 @@ class AuthController extends Controller
      *
      * @bodyParam login string required E-mail ou CPF do usuario. Example: usuario@example.com
      * @bodyParam password string required Senha do usuario. Example: password
+     * @bodyParam portal string Portal solicitado: administrativo ou estudante. Informe CPF quando enviar este campo. Example: estudante
      */
     public function login(Request $request): JsonResponse
     {

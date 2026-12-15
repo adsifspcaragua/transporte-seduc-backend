@@ -44,6 +44,32 @@ class GestaoTransporteTest extends TestCase
         Sanctum::actingAs($this->gestor);
     }
 
+    public function test_busca_viagens_pelo_nome_da_linha_com_paginacao(): void
+    {
+        $this->linha->update(['name' => 'Linha Campus Central']);
+        $outra = Linha::factory()->create(['name' => 'Linha Bairro Norte']);
+        $this->horario($this->linha, saida: '12:00:00');
+        $this->horario($outra, saida: '13:00:00');
+        $this->postJson('/api/viagens/gerar', ['de' => self::DIA, 'ate' => self::DIA])->assertOk();
+
+        $this->getJson('/api/viagens?search=Campus&per_page=10')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.linha.name', 'Linha Campus Central');
+    }
+
+    public function test_busca_na_auditoria_pelo_nome_do_responsavel(): void
+    {
+        $this->gestor->update(['name' => 'Responsável Campus']);
+        RegistroAuditoria::create(['user_id' => $this->gestor->id, 'acao' => 'teste.campus']);
+        RegistroAuditoria::create(['user_id' => $this->usuario('gestor')->id, 'acao' => 'teste.outro']);
+
+        $this->getJson('/api/auditoria?user_name=Campus&per_page=10')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.user.name', 'Responsável Campus');
+    }
+
     public function test_cadastro_da_van_entrega_o_qr_uma_unica_vez(): void
     {
         $resposta = $this->postJson('/api/veiculos', ['identificacao' => 'Van 01', 'placa' => 'ABC1D23'])

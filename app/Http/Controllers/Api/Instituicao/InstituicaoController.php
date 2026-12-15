@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Instituicao\StoreInstituicaoRequest;
 use App\Http\Requests\Instituicao\UpdateInstituicaoRequest;
 use App\Services\Instituicao\InstituicaoService;
+use Illuminate\Http\Request;
 
 /**
  * @group Instituicoes
@@ -23,9 +24,18 @@ class InstituicaoController extends Controller
      *
      * Retorna a lista paginada de instituicoes cadastradas.
      */
-    public function index()
+    public function index(Request $request)
     {
-        return $this->instituicaoService->index();
+        if (! $request->has('search')) {
+            return $this->instituicaoService->index();
+        }
+
+        $filtros = $request->validate([
+            'search' => 'nullable|string|max:100',
+            'per_page' => 'sometimes|integer|in:10,15,20,30,50',
+        ]);
+
+        return $this->instituicaoService->index($filtros['search'] ?? '', $filtros['per_page'] ?? 15);
     }
 
     /**

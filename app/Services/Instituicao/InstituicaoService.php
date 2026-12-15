@@ -9,10 +9,22 @@ use Throwable;
 
 class InstituicaoService
 {
-    public function index(): JsonResponse
+    public function index(?string $search = null, int $perPage = 15): JsonResponse
     {
-        $instituicoes = Instituicao::paginate(15);
+        $query = Instituicao::query();
+        if ($search !== null) {
+            $term = trim($search);
+            $instituicoes = $query
+                ->when($term !== '', fn ($q) => $q->where('name', 'like', '%'.addcslashes($term, '%_\\').'%'))
+                ->orderBy('name')
+                ->orderBy('id')
+                ->paginate($perPage)
+                ->withQueryString();
 
+            return InstituicaoResource::collection($instituicoes)->response();
+        }
+
+        $instituicoes = $query->paginate(15);
         if ($instituicoes->isEmpty()) {
             return response()->json(['message' => 'Nenhuma instituição cadastrada'], 200);
         }

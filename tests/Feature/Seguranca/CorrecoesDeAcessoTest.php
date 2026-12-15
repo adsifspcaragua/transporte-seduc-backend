@@ -266,10 +266,28 @@ class CorrecoesDeAcessoTest extends TestCase
         $conta = User::find($resposta->json('data.user_id'));
         $this->assertSame(['estudante'], $conta->roleTitles());
         $this->assertSame($conta->id, $estudante->refresh()->user_id);
-        Notification::assertSentTo($conta, ResetPassword::class);
+        $convite = Notification::sent($conta, ResetPassword::class)->sole();
+        $this->assertStringContainsString('portal=estudante', $convite->toMail($conta)->actionUrl);
         $this->assertTrue(RegistroAuditoria::where('acao', 'estudante.conta.criar')->where('user_id', $gestor->id)->exists());
 
         $this->postJson("/api/estudantes/{$estudante->id}/conta")->assertStatus(409);
+
+        $this->app['auth']->forgetGuards();
+        config(['sanctum.stateful' => ['localhost:5173']]);
+        $this->withHeaders(['Origin' => 'http://localhost:5173']);
+        $this->postJson('/api/password/reset', [
+            'email' => $conta->email,
+            'token' => $convite->token,
+            'password' => 'primeira-senha',
+            'password_confirmation' => 'primeira-senha',
+        ])->assertOk();
+
+        $this->postJson('/api/login', [
+            'portal' => 'estudante',
+            'login' => $estudante->cpf,
+            'password' => 'primeira-senha',
+        ])->assertOk()->assertJsonPath('user.id', $conta->id);
+        $this->getJson('/api/me')->assertOk()->assertJsonPath('portal', 'estudante');
     }
 
     public function test_conta_nao_e_criada_em_cima_de_outra_pessoa_nem_sem_beneficio(): void

@@ -2,7 +2,6 @@
 
 namespace App\Http\Middleware;
 
-use App\Models\Estudante;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -19,7 +18,11 @@ class ResolveEstudanteDaConta
     {
         $user = $request->user();
 
-        $estudante = $user ? Estudante::where('user_id', $user->id)->first() : null;
+        if ($user?->perfilDeAcesso() !== 'estudante') {
+            return response()->json(['message' => 'Acesso restrito ao perfil de estudante.'], 403);
+        }
+
+        $estudante = $user->estudante;
 
         if (! $estudante) {
             return response()->json([

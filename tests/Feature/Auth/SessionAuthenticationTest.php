@@ -36,7 +36,7 @@ class SessionAuthenticationTest extends TestCase
         $response->assertCookie(config('session.cookie'));
     }
 
-    public function test_user_can_log_in_and_access_me_with_a_cookie_session(): void
+    public function test_user_can_access_me_until_the_cookie_session_expires(): void
     {
         $user = User::factory()->create([
             'email' => 'test@example.com',
@@ -85,6 +85,11 @@ class SessionAuthenticationTest extends TestCase
             ->getJson('/api/me')
             ->assertOk()
             ->assertJsonPath('id', $user->id);
+
+        $this->travel(((int) config('session.lifetime')) + 1)->minutes();
+        $this->app['session']->driver()->flush();
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/me')->assertUnauthorized();
     }
 
     public function test_logout_invalidates_the_cookie_session(): void
