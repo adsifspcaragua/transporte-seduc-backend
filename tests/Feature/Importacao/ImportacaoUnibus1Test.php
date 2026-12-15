@@ -147,8 +147,9 @@ class ImportacaoUnibus1Test extends TestCase
         $this->assertSame(2, $resultado['arquivos']['copiados']);
     }
 
-    public function test_recadastro_rejeitado_deixa_o_estudante_inativo(): void
+    public function test_recadastro_rejeitado_fica_no_historico_e_o_estudante_segue_ativo(): void
     {
+        // No UNIBUS 1 a rejeicao so devolve o recadastro para o aluno corrigir.
         $id = $this->estudanteOrigem();
         $this->recadastroOrigem($id, 'Rejeitado');
         $this->documentoOrigem($id, 'Cronograma de Aulas', 'cronograma_aulas.pdf');
@@ -157,7 +158,7 @@ class ImportacaoUnibus1Test extends TestCase
 
         $estudante = Estudante::where('cpf', self::CPF)->firstOrFail();
         $this->assertSame('Aprovado', $estudante->status);
-        $this->assertSame('Inativo', $estudante->situacao);
+        $this->assertSame('Ativo', $estudante->situacao);
         $this->assertSame('Rejeitado', SolicitacaoReecadastro::value('status'));
         $this->assertSame('Rejeitado', DocumentacaoReecadastro::value('status'));
     }
@@ -183,24 +184,57 @@ class ImportacaoUnibus1Test extends TestCase
         $this->assertSame(['copiados' => 0, 'ja_existiam' => 1], $resultado['arquivos']);
     }
 
-    public function test_inscricao_recusada_vem_recusada_e_a_de_quem_ja_e_estudante_fica_de_fora(): void
+    public function test_lista_de_espera_nao_vem_para_nao_prender_o_cpf(): void
     {
+        // No UNIBUS 1 o recusado pode se inscrever de novo; aqui a inscricao
+        // rejeitada bloquearia o CPF na area do estudante.
         $this->estudanteOrigem();
-        $academico = $this->origem()->table('inscricao_instituicaos')->insertGetId([
-            'course' => 'Direito', 'semester' => '2', 'periodo' => 'manha', 'shift' => 1, 'line_id' => 1,
-        ]);
-        $this->inscricaoOrigem(['cpf' => '111.444.777-35', 'email' => 'joao@exemplo.com', 'inscricao_instituicao_id' => $academico]);
-        $this->inscricaoOrigem(['cpf' => '529.982.247-25', 'email' => 'outra@exemplo.com']);
+        $this->inscricaoOrigem(['cpf' => '111.444.777-35', 'email' => 'joao@exemplo.com']);
 
         $resultado = $this->importar();
 
-        $recusada = Inscricao::where('cpf', '11144477735')->firstOrFail();
-        $this->assertSame('Rejeitado', $recusada->status);
-        $this->assertStringContainsString('Fora da área atendida', $recusada->observation);
-        $this->assertSame('UNIP', $recusada->inscricao_instituicao->instituicao->name);
-        $this->assertSame(1, (int) $recusada->inscricao_instituicao->shift);
-        $this->assertSame(2, Inscricao::count(), 'A aprovada do estudante e a recusada nova.');
-        $this->assertContains('1 inscrição(ões) recusada(s) não vieram porque o CPF já é de um estudante.', $resultado['avisos']);
+        $this->assertFalse(Inscricao::where('cpf', '11144477735')->exists());
+        $this->assertSame(1, Inscricao::count(), 'So a inscricao aprovada do estudante.');
+        $this->assertSame(1, $resultado['contagem']['Inscrições da lista de espera']['ignorados']);
+    }
+
+    public function test_corrige_telefone_e_email_que_o_unibus1_aceitava(): void
+    {
+        $this->estudanteOrigem(['phone' => '(98) 12345-67']);
+        $this->estudanteOrigem(['cpf' => '111.444.777-35', 'email' => 'Joao@icloud', 'phone' => '91234-5678;  3882-1234']);
+        $this->estudanteOrigem(['cpf' => '390.533.447-05', 'email' => 'ana@exemplo.com', 'phone' => '(77) 9123-4567']);
+        $this->estudanteOrigem(['cpf' => '153.509.460-56', 'email' => 'bia@exemplo.com', 'phone' => '(98) 12345-6798']);
+
+        $resultado = $this->importar();
+
+        $this->assertSame('12981234567', Estudante::where('cpf', self::CPF)->value('phone'), 'Sem DDD: ganha o 12.');
+
+        $joao = Estudante::where('cpf', '11144477735')->firstOrFail();
+        $this->assertSame('12912345678', $joao->phone);
+        $this->assertSame('joao@icloud.com', $joao->email);
+        $this->assertSame('joao@icloud.com', $joao->inscricao->email);
+        $this->assertStringContainsString('Outro telefone: (12) 3882-1234.', $joao->observation);
+
+        $this->assertSame('77991234567', Estudante::where('cpf', '39053344705')->value('phone'), 'Celular antigo: ganha o nono digito.');
+        $this->assertSame('98123456798', Estudante::where('cpf', '15350946056')->value('phone'), 'Sem correcao segura: fica como estava.');
+
+        $this->assertContains('1 e-mail(s) com domínio incompleto corrigido(s) (ex.: @icloud para @icloud.com).', $resultado['avisos']);
+        $this->assertContains('1 telefone(s) em formato que não dá para corrigir com segurança: vieram como estavam, o estudante confirma no recadastro.', $resultado['avisos']);
+    }
+
+    public function test_observacao_longa_e_cortada_na_palavra_e_fica_inteira_na_inscricao(): void
+    {
+        $texto = trim(str_repeat('Aluno trocou de linha no meio do semestre. ', 8));
+        $this->estudanteOrigem(['observation' => $texto]);
+
+        $this->importar();
+
+        $estudante = Estudante::where('cpf', self::CPF)->firstOrFail();
+        $this->assertLessThanOrEqual(255, mb_strlen($estudante->observation));
+        $this->assertStringEndsWith(' … (texto completo na inscrição)', $estudante->observation);
+        $antes = Str::before($estudante->observation, ' … (texto completo');
+        $this->assertStringStartsWith($antes.' ', $texto, 'Corta numa palavra inteira.');
+        $this->assertStringContainsString($texto, $estudante->inscricao->observation);
     }
 
     public function test_linha_nova_nunca_fica_abaixo_de_quem_ja_usa(): void

@@ -12,6 +12,7 @@ use App\Models\Linha;
 use App\Models\PeriodoReecadastro;
 use App\Models\SolicitacaoReecadastro;
 use App\Services\Auditoria\AuditoriaService;
+use App\Support\Contato;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
@@ -29,6 +30,10 @@ use Throwable;
  * linha, nome da instituicao, estudante + periodo, solicitacao + tipo), entao
  * nada duplica e o que mudou la e atualizado aqui. Sem gravar, tudo e desfeito
  * no fim (simulacao) e nenhum arquivo e copiado.
+ *
+ * A lista de espera do UNIBUS 1 nao vem: la quem foi recusado pode se inscrever
+ * de novo (ListaEspera\Create::cpfJaPossuiInscricaoAtiva ignora as recusadas),
+ * e aqui uma inscricao rejeitada prende o CPF. O historico fica no banco de la.
  */
 class ImportacaoUnibus1
 {
@@ -58,6 +63,24 @@ class ImportacaoUnibus1
         'pending' => 'Pendente',
     ];
 
+    /** DDD de Caraguatatuba: o do numero salvo sem DDD no UNIBUS 1. */
+    private const DDD_PADRAO = '12';
+
+    /** Dominio digitado pela metade ou com erro comum no UNIBUS 1 (fulano@icloud). */
+    private const DOMINIOS = [
+        'gmail' => 'gmail.com',
+        'gmail.con' => 'gmail.com',
+        'hotmail' => 'hotmail.com',
+        'hotmail.con' => 'hotmail.com',
+        'outlook' => 'outlook.com',
+        'outlook.con' => 'outlook.com',
+        'icloud' => 'icloud.com',
+        'icloud.con' => 'icloud.com',
+    ];
+
+    /** Fecho da observacao cortada: o estudante guarda ate 255 caracteres. */
+    private const CONTINUA = ' … (texto completo na inscrição)';
+
     private const TITULARIDADE = [
         'proprio' => 'no nome do próprio estudante',
         'responsavel' => 'no nome do responsável',
@@ -77,7 +100,10 @@ class ImportacaoUnibus1
     /** @var array{copiados: int, ja_existiam: int} */
     private array $arquivos = ['copiados' => 0, 'ja_existiam' => 0];
 
-    private int $telefonesForaDoPadrao = 0;
+    /** @var array{corrigidos: int, sem_correcao: int, separados: int} */
+    private array $correcoesTelefone = ['corrigidos' => 0, 'sem_correcao' => 0, 'separados' => 0];
+
+    private int $emailsCorrigidos = 0;
 
     public function __construct(
         private readonly AuditoriaService $auditoria,
@@ -95,7 +121,8 @@ class ImportacaoUnibus1
         $this->contagem = [];
         $this->avisos = [];
         $this->arquivos = ['copiados' => 0, 'ja_existiam' => 0];
-        $this->telefonesForaDoPadrao = 0;
+        $this->correcoesTelefone = ['corrigidos' => 0, 'sem_correcao' => 0, 'separados' => 0];
+        $this->emailsCorrigidos = 0;
 
         DB::beginTransaction();
 
@@ -105,11 +132,8 @@ class ImportacaoUnibus1
             $this->importarCursos();
             $estudantes = $this->importarEstudantes($linhas, $instituicoes);
             $this->importarRecadastros($estudantes);
-            $this->importarInscricoesRecusadas($instituicoes);
-
-            if ($this->telefonesForaDoPadrao > 0) {
-                $this->avisos[] = "{$this->telefonesForaDoPadrao} telefone(s) sem DDD ou com mais de um número: vieram só com os dígitos, confira no cadastro.";
-            }
+            $this->avisarListaDeEspera();
+            $this->avisarCorrecoes();
 
             if ($gravar) {
                 $this->auditoria->registrar(null, 'importacao.unibus1', null, [
@@ -227,7 +251,6 @@ class ImportacaoUnibus1
     private function importarCursos(): void
     {
         $nomes = $this->origem->table('estudantes')->pluck('course')
-            ->merge($this->origem->table('inscricao_instituicaos')->pluck('course'))
             ->map(fn ($nome) => trim((string) preg_replace('/\s+/u', ' ', (string) $nome)))
             ->filter()
             ->unique(fn ($nome) => mb_strtolower($nome));
@@ -266,7 +289,7 @@ class ImportacaoUnibus1
         foreach ($this->origem->table('estudantes')->orderBy('id')->get() as $origem) {
             $rotulo = "Estudante #{$origem->id} do UNIBUS 1";
             $cpf = $this->digitos($origem->cpf);
-            $email = mb_strtolower(trim((string) $origem->email));
+            $email = $this->email($origem->email);
             $instituicaoId = $instituicoes[(string) $origem->instituicao_id] ?? null;
 
             if (strlen($cpf) !== 11) {
@@ -295,8 +318,11 @@ class ImportacaoUnibus1
             $recadastro = $recadastros->get($origem->id);
             $semRecadastro += $recadastro ? 0 : 1;
             $dias = $this->dias($origem->days_of_week, $rotulo);
-            $telefone = $this->telefone($origem->phone);
-            $observacao = $this->texto($origem->observation);
+            [$telefone, $outrosTelefones] = $this->telefones($origem->phone);
+            $observacao = $this->texto(implode("\n", array_filter([
+                $this->texto($origem->observation),
+                ...array_map(fn (string $outro) => 'Outro telefone: '.$this->formatarTelefone($outro).'.', $outrosTelefones),
+            ])));
 
             $inscricao = Inscricao::firstOrNew(['cpf' => $cpf]);
             $inscricao->fill([
@@ -339,10 +365,6 @@ class ImportacaoUnibus1
                 $this->avisos[] = "{$rotulo}: linha do UNIBUS 1 não encontrada, ficou sem linha.";
             }
 
-            if ($observacao !== null && mb_strlen($observacao) > 255) {
-                $this->avisos[] = "{$rotulo}: observação maior que 255 caracteres; o texto completo ficou na inscrição.";
-            }
-
             $estudante = Estudante::firstOrNew(['cpf' => $cpf]);
             $estudante->fill([
                 'name' => trim($origem->name),
@@ -351,10 +373,12 @@ class ImportacaoUnibus1
                 'phone' => $telefone,
                 'address' => trim($origem->address),
                 'days_of_week' => $dias,
-                'observation' => $observacao === null ? null : Str::limit($observacao, 254, '…'),
+                'observation' => $this->caber($observacao),
                 'status' => 'Aprovado',
-                // Recadastro rejeitado aqui so tira a situacao (ver SolicitacaoReecadastroService).
-                'situacao' => $recadastro && $recadastro->status === 'Rejeitado' ? 'Inativo' : 'Ativo',
+                // No UNIBUS 1 o estudante nao fica inativo: o recadastro rejeitado
+                // so volta para ele corrigir (Homologacao\Table). O recadastro
+                // rejeitado fica no historico daqui e o estudante segue ativo.
+                'situacao' => 'Ativo',
                 'instituicao_id' => $instituicaoId,
                 'linha_id' => $linhaId,
                 'inscricao_id' => $inscricao->id,
@@ -556,104 +580,34 @@ class ImportacaoUnibus1
         }
     }
 
-    /**
-     * So as inscricoes recusadas vem: as em andamento no UNIBUS 1 nao tem os
-     * documentos que o fluxo daqui exige.
-     *
-     * @param  array<string, int>  $instituicoes
-     */
-    private function importarInscricoesRecusadas(array $instituicoes): void
+    private function avisarListaDeEspera(): void
     {
-        $academicos = $this->origem->table('inscricao_instituicaos')->get()->keyBy('id');
-        $jaEstudantes = 0;
+        $total = $this->origem->table('inscricaos')->count();
 
-        foreach ($this->origem->table('inscricaos')->orderBy('id')->get() as $origem) {
-            $rotulo = "Inscrição #{$origem->id} do UNIBUS 1";
-            $cpf = $this->digitos($origem->cpf);
-
-            if (mb_strtolower(trim((string) $origem->status)) !== 'recusado') {
-                $this->ignorar('Inscrições recusadas', "{$rotulo}: ainda em andamento (status \"{$origem->status}\"), não importada.");
-
-                continue;
-            }
-
-            if (strlen($cpf) !== 11) {
-                $this->ignorar('Inscrições recusadas', "{$rotulo}: CPF inválido, não importada.");
-
-                continue;
-            }
-
-            if (Estudante::where('cpf', $cpf)->exists()) {
-                $jaEstudantes++;
-                $this->contar('Inscrições recusadas', 'ignorados');
-
-                continue;
-            }
-
-            $inscricao = Inscricao::firstOrNew(['cpf' => $cpf]);
-
-            if ($inscricao->exists && $inscricao->status !== 'Rejeitado') {
-                $this->ignorar('Inscrições recusadas', "{$rotulo}: já há inscrição em andamento aqui com o mesmo CPF, mantida.");
-
-                continue;
-            }
-
-            $email = $this->texto(mb_strtolower(trim((string) $origem->email)));
-
-            if ($email !== null && Inscricao::where('email', $email)->where('cpf', '!=', $cpf)->exists()) {
-                $this->avisos[] = "{$rotulo}: e-mail já usado em outra inscrição, importada sem e-mail.";
-                $email = null;
-            }
-
-            $academico = $academicos->get($origem->inscricao_instituicao_id);
-            $outra = $this->texto($academico->outra_instituicao ?? null);
-
-            $inscricao->fill([
-                'name' => trim($origem->name),
-                'rg' => $this->texto($origem->rg),
-                'birth_date' => $origem->birth_date,
-                'phone' => $this->texto($this->telefone($origem->phone)),
-                'email' => $email,
-                'cep' => $this->texto($this->digitos($origem->cep)),
-                'address' => $this->texto($origem->address),
-                'neighborhood' => $this->texto($origem->neighborhood),
-                'city' => $this->texto($origem->city),
-                'number' => $this->texto($origem->number),
-                'father_name' => $this->texto($origem->father_name),
-                'mother_name' => $this->texto($origem->mother_name),
-                // Mesmo status da rejeicao feita aqui (InscricaoService).
-                'status' => 'Rejeitado',
-                'observation' => implode("\n", array_filter([
-                    $this->texto($origem->motivo_recusa),
-                    $outra !== null ? "Instituição informada: {$outra}." : null,
-                    "Recusada no UNIBUS 1 (inscrição #{$origem->id}).",
-                ])),
-            ]);
-            $this->datas($inscricao, $origem);
-            $this->salvar('Inscrições recusadas', $inscricao);
-
-            $instituicaoId = $academico && $academico->shift !== null
-                ? ($instituicoes[(string) $academico->shift] ?? null)
-                : null;
-
-            if ($academico === null || $instituicaoId === null) {
-                continue;
-            }
-
-            $dados = InscricaoInstituicoes::firstOrNew(['inscricao_id' => $inscricao->id]);
-            $dados->fill([
-                'course' => $this->texto($academico->course),
-                'semester' => $this->texto($academico->semester),
-                'shift' => self::TURNOS[mb_strtolower(trim((string) $academico->periodo))] ?? null,
-                'city_destination' => InscricaoInstituicoes::CIDADE_DESTINO,
-                'instituicao_id' => $instituicaoId,
-            ]);
-            $this->datas($dados, $academico);
-            $this->salvar('Dados acadêmicos', $dados);
+        if ($total === 0) {
+            return;
         }
 
-        if ($jaEstudantes > 0) {
-            $this->avisos[] = "{$jaEstudantes} inscrição(ões) recusada(s) não vieram porque o CPF já é de um estudante.";
+        $this->contagem['Inscrições da lista de espera'] = ['criados' => 0, 'atualizados' => 0, 'sem_mudanca' => 0, 'ignorados' => $total];
+        $this->avisos[] = "{$total} inscrição(ões) da lista de espera do UNIBUS 1 não vieram: lá quem foi recusado pode se inscrever de novo, e aqui a inscrição rejeitada prenderia o CPF.";
+    }
+
+    private function avisarCorrecoes(): void
+    {
+        if ($this->correcoesTelefone['corrigidos'] > 0) {
+            $this->avisos[] = "{$this->correcoesTelefone['corrigidos']} telefone(s) corrigido(s): DDD ".self::DDD_PADRAO.' no número sem DDD e nono dígito no celular antigo.';
+        }
+
+        if ($this->correcoesTelefone['separados'] > 0) {
+            $this->avisos[] = "{$this->correcoesTelefone['separados']} cadastro(s) com dois telefones juntos: o primeiro ficou como telefone e o outro na observação.";
+        }
+
+        if ($this->correcoesTelefone['sem_correcao'] > 0) {
+            $this->avisos[] = "{$this->correcoesTelefone['sem_correcao']} telefone(s) em formato que não dá para corrigir com segurança: vieram como estavam, o estudante confirma no recadastro.";
+        }
+
+        if ($this->emailsCorrigidos > 0) {
+            $this->avisos[] = "{$this->emailsCorrigidos} e-mail(s) com domínio incompleto corrigido(s) (ex.: @icloud para @icloud.com).";
         }
     }
 
@@ -724,7 +678,7 @@ class ImportacaoUnibus1
             : "Importado do UNIBUS 1 (estudante #{$origem->id}, protocolo {$protocolo}).";
 
         // O estudante guarda ate 255 caracteres: o texto inteiro fica aqui.
-        if ($observacao !== null && mb_strlen($observacao) > 255) {
+        if ($observacao !== null && $this->caber($observacao) !== $observacao) {
             $nota .= "\nObservação completa: {$observacao}";
         }
 
@@ -781,15 +735,91 @@ class ImportacaoUnibus1
         return is_array($valor) ? array_values(array_map('strval', $valor)) : [];
     }
 
-    private function telefone(?string $telefone): string
+    /**
+     * O UNIBUS 1 aceitava texto livre: numero sem DDD, celular de antes do nono
+     * digito e dois numeros no mesmo campo.
+     *
+     * @return array{0: string, 1: list<string>} telefone principal e os outros
+     */
+    private function telefones(?string $texto): array
     {
-        $digitos = $this->digitos($telefone);
+        preg_match_all('/(?:\(?\d{2}\)?\s*)?\d{4,5}[-\s]?\d{4}/', (string) $texto, $achados);
+        $partes = count($achados[0]) > 1 ? $achados[0] : [(string) $texto];
 
-        if ($digitos !== '' && ! in_array(strlen($digitos), [10, 11], true)) {
-            $this->telefonesForaDoPadrao++;
+        if (count($partes) > 1) {
+            $this->correcoesTelefone['separados']++;
+        }
+
+        $numeros = array_values(array_filter(array_map(fn (string $parte) => $this->telefone($parte), $partes)));
+
+        return [$numeros[0] ?? '', array_slice($numeros, 1)];
+    }
+
+    private function telefone(string $texto): string
+    {
+        $original = $this->digitos($texto);
+        $digitos = $original;
+
+        if (in_array(strlen($digitos), [12, 13], true) && str_starts_with($digitos, '55')) {
+            $digitos = substr($digitos, 2);
+        }
+
+        if (in_array(strlen($digitos), [8, 9], true)) {
+            $digitos = self::DDD_PADRAO.$digitos;
+        }
+
+        // Celular antigo: (12) 9123-4567 vira (12) 99123-4567. Fixo comeca com 2 a 5.
+        if (strlen($digitos) === 10 && $digitos[2] >= '6') {
+            $digitos = substr($digitos, 0, 2).'9'.substr($digitos, 2);
+        }
+
+        if ($digitos === '') {
+            return '';
+        }
+
+        if (Contato::celular($digitos) === null && ! preg_match('/^[1-9]{2}[2-5]\d{7}$/', $digitos)) {
+            $this->correcoesTelefone['sem_correcao']++;
+
+            return $original;
+        }
+
+        if ($digitos !== $original) {
+            $this->correcoesTelefone['corrigidos']++;
         }
 
         return $digitos;
+    }
+
+    private function formatarTelefone(string $digitos): string
+    {
+        return preg_replace('/^(\d{2})(\d{4,5})(\d{4})$/', '($1) $2-$3', $digitos) ?? $digitos;
+    }
+
+    private function email(?string $email): string
+    {
+        $email = mb_strtolower(trim((string) $email));
+        [$usuario, $dominio] = array_pad(explode('@', $email, 2), 2, '');
+        $certo = self::DOMINIOS[$dominio] ?? null;
+
+        if ($usuario === '' || $certo === null) {
+            return $email;
+        }
+
+        $this->emailsCorrigidos++;
+
+        return "{$usuario}@{$certo}";
+    }
+
+    private function caber(?string $texto): ?string
+    {
+        if ($texto === null || mb_strlen($texto) <= 255) {
+            return $texto;
+        }
+
+        $corte = mb_substr($texto, 0, 255 - mb_strlen(self::CONTINUA));
+
+        // Corta na ultima palavra inteira.
+        return (preg_replace('/\s+\S*$/u', '', $corte) ?: $corte).self::CONTINUA;
     }
 
     private function conclusao(?string $ano): ?string
