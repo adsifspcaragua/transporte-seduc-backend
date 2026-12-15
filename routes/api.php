@@ -268,6 +268,7 @@ Route::middleware(['auth:sanctum', 'conta.ativa'])->group(function () {
 
         Route::get('me/viagens', [RegistroPresencaController::class, 'viagens']);
         Route::get('me/presencas', [RegistroPresencaController::class, 'presencas']);
+        Route::get('me/frequencia', [RegistroPresencaController::class, 'frequencia']);
         Route::get('me/presencas/tentativas', [RegistroPresencaController::class, 'tentativas']);
 
         Route::middleware('throttle:presenca')->group(function () {
@@ -335,5 +336,6 @@ Route::middleware(['auth:sanctum', 'conta.ativa'])->group(function () {
     Route::get('presencas/tentativas', [PresencaController::class, 'tentativas'])->middleware('permission:presencas.view');
     Route::put('presencas/tentativas/{tentativa}/revisao', [PresencaController::class, 'analisarRevisao'])->middleware('permission:presencas.analise');
     Route::get('presencas/indicadores', [PresencaController::class, 'indicadores'])->middleware('permission:presencas.view');
+    Route::get('presencas/diario', [PresencaController::class, 'diario'])->middleware('permission:presencas.view');
     Route::get('auditoria', [AuditoriaController::class, 'index'])->middleware('permission:auditoria.view');
 });

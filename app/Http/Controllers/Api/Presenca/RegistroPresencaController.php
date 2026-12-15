@@ -7,6 +7,7 @@ use App\Http\Requests\Presenca\ComprovanteOfflineRequest;
 use App\Http\Requests\Presenca\ConfirmarPresencaRequest;
 use App\Http\Requests\Presenca\PedirRevisaoRequest;
 use App\Http\Requests\Presenca\QrTokenRequest;
+use App\Services\Presenca\DiarioFrequenciaService;
 use App\Services\Presenca\PresencaOfflineService;
 use App\Services\Presenca\RegistroPresencaService;
 use Illuminate\Http\Request;
@@ -93,6 +94,19 @@ class RegistroPresencaController extends Controller
         $filtros = $request->validate(['per_page' => 'sometimes|integer|in:10,15,20,30']);
 
         return $this->service->minhasPresencas($request->attributes->get('estudante'), $filtros);
+    }
+
+    /**
+     * O mes do estudante dia a dia, como um diario de classe. A falta so conta
+     * nos dias da semana que ele escolheu usar o onibus.
+     */
+    public function frequencia(Request $request, DiarioFrequenciaService $diario)
+    {
+        $filtros = $request->validate(['mes' => 'sometimes|date_format:Y-m']);
+
+        return response()->json([
+            'data' => $diario->doEstudante($request->attributes->get('estudante'), $filtros['mes'] ?? null),
+        ]);
     }
 
     /**
