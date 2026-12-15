@@ -35,6 +35,7 @@ class UpdatePeriodoRequest extends FormRequest
             ],
             'data_inicio' => 'sometimes|date|date_format:Y-m-d',
             'data_fim' => 'sometimes|date|date_format:Y-m-d|after_or_equal:data_inicio',
+            'prazo_cronograma_dias' => 'sometimes|integer|min:0|max:120',
             'observacoes' => 'nullable|string|max:255',
             'status' => 'prohibited',
         ];
@@ -57,6 +58,7 @@ class UpdatePeriodoRequest extends FormRequest
             'semestre' => ['description' => 'Semestre do periodo: 1 ou 2.', 'example' => 1],
             'data_inicio' => ['description' => 'Data de inicio no formato AAAA-MM-DD.', 'example' => '2026-02-01'],
             'data_fim' => ['description' => 'Data de encerramento no formato AAAA-MM-DD.', 'example' => '2026-02-28'],
+            'prazo_cronograma_dias' => ['description' => 'Dias depois do fim do recadastro para quem ainda nao tinha o cronograma de aulas envia-lo (0 a 120).', 'example' => 15],
             'observacoes' => ['description' => 'Observacoes internas sobre o periodo.', 'example' => 'Prazo prorrogado em uma semana.'],
             'status' => ['description' => 'Campo controlado pelo sistema. Use as rotas de abrir/fechar.', 'example' => 'No-example'],
         ];

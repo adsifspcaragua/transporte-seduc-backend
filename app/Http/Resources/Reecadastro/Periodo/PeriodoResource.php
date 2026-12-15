@@ -21,6 +21,8 @@ class PeriodoResource extends JsonResource
             'referencia' => $this->referencia,
             'data_inicio' => $this->data_inicio?->toDateString(),
             'data_fim' => $this->data_fim?->toDateString(),
+            'prazo_cronograma_dias' => (int) $this->prazo_cronograma_dias,
+            'prazo_cronograma_ate' => $this->prazoCronogramaAte()?->toDateString(),
             'status' => $this->status,
             'observacoes' => $this->observacoes,
             'created_at' => $this->created_at,

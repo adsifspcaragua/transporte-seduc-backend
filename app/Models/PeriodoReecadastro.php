@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Carbon;
 
 class PeriodoReecadastro extends Model
 {
@@ -16,6 +17,7 @@ class PeriodoReecadastro extends Model
         'semestre',
         'data_inicio',
         'data_fim',
+        'prazo_cronograma_dias',
         'status',
         'observacoes',
     ];
@@ -23,6 +25,7 @@ class PeriodoReecadastro extends Model
     protected $casts = [
         'data_inicio' => 'date',
         'data_fim' => 'date',
+        'prazo_cronograma_dias' => 'integer',
     ];
 
     public function solicitacoes()
@@ -37,6 +40,17 @@ class PeriodoReecadastro extends Model
     public static function aberto(): ?self
     {
         return static::where('status', 'Aberto')->latest('data_inicio')->first();
+    }
+
+    /**
+     * Último dia em que quem declarou não ter o cronograma de aulas ainda pode
+     * enviá-lo: o fim do recadastro mais os dias de prazo extra. Só vale para
+     * esse documento e só para quem pediu o prazo — os demais seguem o
+     * recadastro.
+     */
+    public function prazoCronogramaAte(): ?Carbon
+    {
+        return $this->data_fim?->copy()->addDays((int) $this->prazo_cronograma_dias);
     }
 
     /** Rótulo do período no formato usado pela secretaria (ex.: 2026/1). */

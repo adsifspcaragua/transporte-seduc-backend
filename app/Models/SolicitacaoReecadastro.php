@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\HorarioLocal;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
@@ -101,6 +102,50 @@ class SolicitacaoReecadastro extends Model
     public function aceitaEnvio(): bool
     {
         return in_array($this->status, ['Pendente', 'Pendencia'], true);
+    }
+
+    /**
+     * Enviou o recadastro sem o cronograma de aulas (pediu o prazo) e ainda não
+     * entregou um válido.
+     */
+    public function aguardaCronograma(): bool
+    {
+        if (! $this->prazo_cronograma) {
+            return false;
+        }
+
+        $cronograma = $this->documentos->firstWhere('type', 'cronograma_aulas');
+
+        return ! $cronograma || $cronograma->status === 'Rejeitado';
+    }
+
+    /**
+     * Pode mandar só o cronograma, mesmo com o recadastro em análise, aprovado
+     * ou com o período já fechado, até o prazo extra definido no período.
+     */
+    public function recebeCronogramaNoPrazoExtra(): bool
+    {
+        $ate = $this->periodo?->prazoCronogramaAte();
+
+        return $this->aguardaCronograma()
+            && $this->status !== 'Rejeitado'
+            && $ate !== null
+            && HorarioLocal::hoje()->toDateString() <= $ate->toDateString();
+    }
+
+    /**
+     * Recadastro do estudante que ainda aceita o cronograma no prazo extra.
+     * Serve para deixar entrar quem só precisa mandar o cronograma depois que o
+     * período já fechou.
+     */
+    public static function comCronogramaNoPrazoExtra(Estudante $estudante): ?self
+    {
+        return static::with(['documentos', 'periodo'])
+            ->where('estudante_id', $estudante->id)
+            ->where('prazo_cronograma', true)
+            ->latest('id')
+            ->get()
+            ->first(fn (self $solicitacao) => $solicitacao->recebeCronogramaNoPrazoExtra());
     }
 
     /** A homologação já decidiu sobre esta solicitação. */

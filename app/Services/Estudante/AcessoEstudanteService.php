@@ -90,14 +90,18 @@ class AcessoEstudanteService
 
         $periodo = PeriodoReecadastro::aberto();
 
-        if (! $periodo) {
+        // Com o periodo fechado so entra quem ainda pode mandar o cronograma de
+        // aulas no prazo extra: o resto do recadastro ja nao aceita envio.
+        $solicitacao = $periodo
+            ? SolicitacaoReecadastro::firstOrCreate(
+                ['estudante_id' => $estudante->id, 'periodo_id' => $periodo->id],
+                ['status' => 'Pendente'],
+            )
+            : SolicitacaoReecadastro::comCronogramaNoPrazoExtra($estudante);
+
+        if (! $solicitacao) {
             return response()->json(['message' => 'O período de recadastro está fechado no momento.'], 409);
         }
-
-        $solicitacao = SolicitacaoReecadastro::firstOrCreate(
-            ['estudante_id' => $estudante->id, 'periodo_id' => $periodo->id],
-            ['status' => 'Pendente'],
-        );
         $solicitacao->update([
             'access_token' => Str::random(64),
             'token_expira_em' => now()->addHours(2),

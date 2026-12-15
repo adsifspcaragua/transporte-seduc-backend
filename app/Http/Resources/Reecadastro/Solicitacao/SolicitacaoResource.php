@@ -25,6 +25,12 @@ class SolicitacaoResource extends JsonResource
             'campos_pendentes' => $this->campos_pendentes ?? [],
             'prazo_matricula' => $this->prazo_matricula,
             'prazo_cronograma' => $this->prazo_cronograma,
+            // So com os documentos carregados: sem eles, cada linha da listagem
+            // faria a sua propria consulta.
+            'aguarda_cronograma' => $this->when(
+                $this->relationLoaded('documentos'),
+                fn () => $this->aguardaCronograma(),
+            ),
             'aceite_veracidade' => $this->aceite_veracidade,
             'aceite_ciencia' => $this->aceite_ciencia,
             'enviada_em' => $this->enviada_em,
