@@ -15,9 +15,9 @@ use Tests\TestCase;
 /**
  * TESTE FUNCIONAL da capacidade e do vinculo da linha.
  *
- * A capacidade existia como numero no cadastro, mas nada a verificava: dava para
- * colocar mais estudantes do que o onibus comporta. E linha_id aceitava qualquer
- * inteiro, inclusive de linha inexistente.
+ * A capacidade e uma referencia para a responsavel (a listagem mostra ocupacao e
+ * vagas), nao uma trava: ela pode colocar o estudante numa linha lotada. O que
+ * continua barrado e linha inexistente.
  */
 class LinhaCapacidadeTest extends TestCase
 {
@@ -46,67 +46,28 @@ class LinhaCapacidadeTest extends TestCase
         return $linha;
     }
 
-    public function test_nao_aloca_estudante_em_linha_lotada(): void
+    public function test_linha_lotada_aceita_o_estudante_mesmo_assim(): void
     {
+        // A responsavel decidiu: a capacidade e uma referencia, nao uma trava.
+        // A linha pode ficar acima dela (como as que vieram do UNIBUS 1).
         $linha = $this->linhaCom(capacidade: 1, ativos: 1);
         $estudante = Estudante::factory()->create(['situacao' => 'Ativo']);
 
-        $this->putJson("/api/estudantes/{$estudante->id}", ['linha_id' => $linha->id])
-            ->assertStatus(422)
-            ->assertJsonValidationErrors('linha_id');
-
-        $this->assertNull($estudante->refresh()->linha_id);
-    }
-
-    public function test_estudante_que_ja_esta_na_linha_nao_conta_contra_si_mesmo(): void
-    {
-        $linha = $this->linhaCom(capacidade: 1);
-        $estudante = Estudante::factory()->create([
-            'linha_id' => $linha->id,
-            'situacao' => 'Ativo',
-        ]);
-
-        // Salvar o cadastro de quem ja ocupa a unica vaga nao pode ser recusado.
         $this->putJson("/api/estudantes/{$estudante->id}", ['linha_id' => $linha->id])
             ->assertOk();
 
         $this->assertSame($linha->id, $estudante->refresh()->linha_id);
     }
 
-    public function test_linha_acima_da_capacidade_nao_trava_quem_ja_esta_nela(): void
-    {
-        // Veio assim do UNIBUS 1, que nao tinha limite: 3 ativos numa linha de 2.
-        $linha = $this->linhaCom(capacidade: 2, ativos: 2);
-        $estudante = Estudante::factory()->create(['linha_id' => $linha->id, 'situacao' => 'Ativo']);
-
-        $this->putJson("/api/estudantes/{$estudante->id}", ['linha_id' => $linha->id, 'phone' => '12991234567'])
-            ->assertOk();
-
-        $novo = Estudante::factory()->create(['situacao' => 'Ativo']);
-        $this->putJson("/api/estudantes/{$novo->id}", ['linha_id' => $linha->id])
-            ->assertStatus(422)
-            ->assertJsonValidationErrors('linha_id');
-    }
-
-    public function test_inativo_que_volta_para_linha_cheia_e_barrado(): void
+    public function test_inativo_volta_ativo_para_linha_cheia(): void
     {
         $linha = $this->linhaCom(capacidade: 1, ativos: 1);
         $estudante = Estudante::factory()->create(['linha_id' => $linha->id, 'situacao' => 'Inativo']);
 
         $this->putJson("/api/estudantes/{$estudante->id}", ['linha_id' => $linha->id, 'situacao' => 'Ativo'])
-            ->assertStatus(422)
-            ->assertJsonValidationErrors('linha_id');
-    }
-
-    public function test_estudante_inativo_nao_ocupa_vaga(): void
-    {
-        $linha = Linha::factory()->create(['max_capacity' => 1]);
-        Estudante::factory()->create(['linha_id' => $linha->id, 'situacao' => 'Inativo']);
-
-        $ativo = Estudante::factory()->create(['situacao' => 'Ativo']);
-
-        $this->putJson("/api/estudantes/{$ativo->id}", ['linha_id' => $linha->id])
             ->assertOk();
+
+        $this->assertSame('Ativo', $estudante->refresh()->situacao);
     }
 
     public function test_linha_inexistente_e_recusada(): void

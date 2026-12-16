@@ -2,7 +2,6 @@
 
 namespace App\Http\Requests\Estudante;
 
-use App\Rules\LinhaComVaga;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -40,7 +39,8 @@ class StoreEstudanteRequest extends FormRequest
             'status' => 'prohibited',
             'situacao' => 'prohibited',
 
-            'linha_id' => ['nullable', 'integer', 'exists:linhas,id', new LinhaComVaga],
+            // Sem trava de lotacao: a responsavel pode passar da capacidade.
+            'linha_id' => 'nullable|integer|exists:linhas,id',
             'user_id' => 'nullable|integer|exists:users,id|unique:estudantes,user_id',
             'inscricao_id' => 'required|integer|exists:inscricoes,id',
             'instituicao_id' => 'required|exists:instituicoes,id',
