@@ -229,12 +229,12 @@ class InativacaoRecadastroTest extends TestCase
         $vencido = PeriodoReecadastro::factory()->create([
             'data_inicio' => now()->subDays(40)->toDateString(),
             'data_fim' => now()->subDays(10)->toDateString(),
-            'prazo_cronograma_dias' => 5,
+            'cronograma_ate' => now()->subDays(5)->toDateString(),
         ]);
         $correndo = PeriodoReecadastro::factory()->create([
             'data_inicio' => now()->subDays(31)->toDateString(),
             'data_fim' => now()->subDay()->toDateString(),
-            'prazo_cronograma_dias' => 10,
+            'cronograma_ate' => now()->addDays(9)->toDateString(),
         ]);
         $semCronograma = $this->solicitacao($this->veterano(), $vencido, 'Aprovado', ['prazo_cronograma' => true]);
         $entregou = $this->solicitacao($this->veterano(), $vencido, 'Aprovado', ['prazo_cronograma' => true]);

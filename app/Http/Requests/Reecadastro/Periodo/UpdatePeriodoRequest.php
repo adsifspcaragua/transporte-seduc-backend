@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Reecadastro\Periodo;
 
+use App\Models\PeriodoReecadastro;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -35,7 +36,15 @@ class UpdatePeriodoRequest extends FormRequest
             ],
             'data_inicio' => 'sometimes|date|date_format:Y-m-d',
             'data_fim' => 'sometimes|date|date_format:Y-m-d|after_or_equal:data_inicio',
-            'prazo_cronograma_dias' => 'sometimes|integer|min:0|max:120',
+            'cronograma_ate' => array_filter([
+                'nullable',
+                'date',
+                'date_format:Y-m-d',
+                // Sem data_fim no pedido, vale o fim que o periodo ja tem.
+                ($fim = $this->input('data_fim') ?? PeriodoReecadastro::find($this->route('periodo'))?->data_fim?->toDateString())
+                    ? "after_or_equal:{$fim}"
+                    : null,
+            ]),
             'observacoes' => 'nullable|string|max:255',
             'status' => 'prohibited',
         ];
@@ -48,6 +57,7 @@ class UpdatePeriodoRequest extends FormRequest
     {
         return [
             'semestre.unique' => 'Já existe um período de recadastro para este ano e semestre.',
+            'cronograma_ate.after_or_equal' => 'A data do cronograma de aulas deve ser igual ou posterior ao fim do recadastro.',
         ];
     }
 
@@ -58,7 +68,7 @@ class UpdatePeriodoRequest extends FormRequest
             'semestre' => ['description' => 'Semestre do periodo: 1 ou 2.', 'example' => 1],
             'data_inicio' => ['description' => 'Data de inicio no formato AAAA-MM-DD.', 'example' => '2026-02-01'],
             'data_fim' => ['description' => 'Data de encerramento no formato AAAA-MM-DD.', 'example' => '2026-02-28'],
-            'prazo_cronograma_dias' => ['description' => 'Dias depois do fim do recadastro para quem ainda nao tinha o cronograma de aulas envia-lo (0 a 120).', 'example' => 15],
+            'cronograma_ate' => ['description' => 'Ultimo dia para quem concluiu o recadastro sem o cronograma de aulas envia-lo (AAAA-MM-DD). Vazio: ate o fim do recadastro.', 'example' => '2026-03-15'],
             'observacoes' => ['description' => 'Observacoes internas sobre o periodo.', 'example' => 'Prazo prorrogado em uma semana.'],
             'status' => ['description' => 'Campo controlado pelo sistema. Use as rotas de abrir/fechar.', 'example' => 'No-example'],
         ];

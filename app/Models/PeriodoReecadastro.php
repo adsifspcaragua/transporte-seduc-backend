@@ -17,7 +17,7 @@ class PeriodoReecadastro extends Model
         'semestre',
         'data_inicio',
         'data_fim',
-        'prazo_cronograma_dias',
+        'cronograma_ate',
         'status',
         'observacoes',
     ];
@@ -25,7 +25,7 @@ class PeriodoReecadastro extends Model
     protected $casts = [
         'data_inicio' => 'date',
         'data_fim' => 'date',
-        'prazo_cronograma_dias' => 'integer',
+        'cronograma_ate' => 'date',
     ];
 
     public function solicitacoes()
@@ -44,13 +44,20 @@ class PeriodoReecadastro extends Model
 
     /**
      * Último dia em que quem declarou não ter o cronograma de aulas ainda pode
-     * enviá-lo: o fim do recadastro mais os dias de prazo extra. Só vale para
-     * esse documento e só para quem pediu o prazo — os demais seguem o
-     * recadastro.
+     * enviá-lo: a data que a responsável escolheu no período, ou o fim do
+     * recadastro quando ela não escolheu. Nunca antes do fim do recadastro.
+     * Só vale para esse documento e só para quem pediu o prazo — os demais
+     * seguem o recadastro.
      */
     public function prazoCronogramaAte(): ?Carbon
     {
-        return $this->data_fim?->copy()->addDays((int) $this->prazo_cronograma_dias);
+        if (! $this->data_fim) {
+            return null;
+        }
+
+        return $this->cronograma_ate && $this->cronograma_ate->greaterThan($this->data_fim)
+            ? $this->cronograma_ate->copy()
+            : $this->data_fim->copy();
     }
 
     /** Rótulo do período no formato usado pela secretaria (ex.: 2026/1). */

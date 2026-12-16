@@ -46,7 +46,7 @@ class CronogramaPrazoExtraTest extends TestCase
         return PeriodoReecadastro::factory()->create([
             'data_inicio' => now()->subDays($diasAtras + 30)->toDateString(),
             'data_fim' => now()->subDays($diasAtras)->toDateString(),
-            'prazo_cronograma_dias' => $prazoCronograma,
+            'cronograma_ate' => now()->subDays($diasAtras)->addDays($prazoCronograma)->toDateString(),
         ]);
     }
 
@@ -70,7 +70,7 @@ class CronogramaPrazoExtraTest extends TestCase
 
     public function test_recadastro_sem_o_cronograma_vai_para_analise_e_informa_o_prazo(): void
     {
-        $periodo = PeriodoReecadastro::factory()->aberto()->create(['prazo_cronograma_dias' => 10]);
+        $periodo = PeriodoReecadastro::factory()->aberto()->create(['cronograma_ate' => now()->addDays(35)->toDateString()]);
         $estudante = Estudante::factory()->create();
         $acesso = $this->acessarComCodigo('/api/reecadastro/consulta', $estudante->cpf)->assertOk()->json('data');
 
@@ -183,7 +183,7 @@ class CronogramaPrazoExtraTest extends TestCase
             ->assertJson(['message' => 'O período de recadastro está fechado no momento.']);
     }
 
-    public function test_responsavel_define_os_dias_do_prazo_extra_no_periodo(): void
+    public function test_responsavel_define_a_data_do_prazo_extra_no_periodo(): void
     {
         $this->seed(RolePermissionSeeder::class);
         $gestor = User::factory()->create(['ativo' => true]);
@@ -195,19 +195,26 @@ class CronogramaPrazoExtraTest extends TestCase
             'semestre' => 1,
             'data_inicio' => '2027-02-01',
             'data_fim' => '2027-02-28',
-            'prazo_cronograma_dias' => 15,
+            'cronograma_ate' => '2027-03-15',
         ])
             ->assertCreated()
-            ->assertJsonPath('data.prazo_cronograma_dias', 15)
+            ->assertJsonPath('data.cronograma_ate', '2027-03-15')
             ->assertJsonPath('data.prazo_cronograma_ate', '2027-03-15')
             ->json('data.id');
 
-        $this->putJson("/api/reecadastro/periodos/{$id}", ['prazo_cronograma_dias' => 200])
+        // Antes do fim do recadastro nao vale, nem quando so a data muda.
+        $this->putJson("/api/reecadastro/periodos/{$id}", ['cronograma_ate' => '2027-02-20'])
             ->assertStatus(422)
-            ->assertJsonValidationErrors('prazo_cronograma_dias');
+            ->assertJsonValidationErrors('cronograma_ate');
 
-        $this->putJson("/api/reecadastro/periodos/{$id}", ['prazo_cronograma_dias' => 0])
+        $this->putJson("/api/reecadastro/periodos/{$id}", ['data_fim' => '2027-03-10', 'cronograma_ate' => '2027-03-05'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('cronograma_ate');
+
+        // Vazio: o cronograma vai ate o fim do recadastro.
+        $this->putJson("/api/reecadastro/periodos/{$id}", ['cronograma_ate' => null])
             ->assertOk()
+            ->assertJsonPath('data.cronograma_ate', null)
             ->assertJsonPath('data.prazo_cronograma_ate', '2027-02-28');
     }
 }
