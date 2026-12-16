@@ -7,6 +7,7 @@ use App\Models\Estudante;
 use App\Models\TentativaPresenca;
 use App\Services\Estudante\ContaEstudanteService;
 use App\Services\Importacao\ImportacaoUnibus1;
+use App\Services\Reecadastro\AusentesReecadastroService;
 use App\Services\Viagem\CargaInicialPresenca;
 use App\Services\Viagem\GeradorViagens;
 use App\Support\HorarioLocal;
@@ -148,7 +149,14 @@ Artisan::command('estudantes:criar-contas {--gravar : Cria as contas de verdade}
     });
 })->purpose('Cria o acesso ao portal dos estudantes ativos que ainda não têm');
 
+// Quem mandou o recadastro sem o cronograma e deixou o prazo extra vencer fica
+// inativo ate mandar e a responsavel aprovar.
+Artisan::command('recadastro:cronograma-vencido', function (AusentesReecadastroService $ausentes) {
+    $this->info($ausentes->inativarCronogramaVencido().' estudante(s) inativado(s) por cronograma de aulas vencido.');
+})->purpose('Inativa quem não mandou o cronograma de aulas até o fim do prazo extra');
+
 Schedule::command('viagens:gerar')->dailyAt('00:10')->timezone(config('presenca.fuso'));
+Schedule::command('recadastro:cronograma-vencido')->dailyAt('00:20')->timezone(config('presenca.fuso'));
 
 // Codigos e desafios vencidos e, se houver prazo de retencao definido (D10),
 // tentativas antigas de presenca.

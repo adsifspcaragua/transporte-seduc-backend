@@ -6,10 +6,13 @@ use App\Http\Resources\Reecadastro\Periodo\PeriodoResource;
 use App\Models\PeriodoReecadastro;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Support\Facades\DB;
 use Throwable;
 
 class PeriodoReecadastroService
 {
+    public function __construct(private readonly AusentesReecadastroService $ausentes) {}
+
     public function index(): JsonResponse|AnonymousResourceCollection
     {
         $periodos = PeriodoReecadastro::orderByDesc('ano')->orderByDesc('semestre')->get();
@@ -104,15 +107,25 @@ class PeriodoReecadastroService
                 return response()->json(['message' => 'Período de recadastro não encontrado'], 404);
             }
 
-            PeriodoReecadastro::where('status', 'Aberto')
-                ->whereKeyNot($periodo->id)
-                ->update(['status' => 'Fechado']);
+            // O periodo que estava aberto fecha, e fechar inativa quem nao
+            // concluiu o recadastro dele.
+            $inativados = DB::transaction(function () use ($periodo) {
+                $inativados = 0;
 
-            $periodo->update(['status' => 'Aberto']);
+                foreach (PeriodoReecadastro::where('status', 'Aberto')->whereKeyNot($periodo->id)->get() as $anterior) {
+                    $anterior->update(['status' => 'Fechado']);
+                    $inativados += $this->ausentes->inativarAoFechar($anterior);
+                }
+
+                $periodo->update(['status' => 'Aberto']);
+
+                return $inativados;
+            });
 
             return response()->json([
                 'data' => new PeriodoResource($periodo->refresh()),
-                'message' => 'Período de recadastro aberto com sucesso',
+                'message' => 'Período de recadastro aberto com sucesso'.$this->avisoInativados($inativados),
+                'inativados' => $inativados,
             ], 200);
         } catch (Throwable $e) {
             report($e);
@@ -132,11 +145,23 @@ class PeriodoReecadastroService
                 return response()->json(['message' => 'Período de recadastro não encontrado'], 404);
             }
 
-            $periodo->update(['status' => 'Fechado']);
+            // Fechar inativa quem nao concluiu o recadastro, ate concluir. So na
+            // passagem de aberto para fechado: repetir o pedido nao inativa
+            // ninguem de novo.
+            $inativados = DB::transaction(function () use ($periodo) {
+                if ($periodo->status !== 'Aberto') {
+                    return 0;
+                }
+
+                $periodo->update(['status' => 'Fechado']);
+
+                return $this->ausentes->inativarAoFechar($periodo);
+            });
 
             return response()->json([
                 'data' => new PeriodoResource($periodo->refresh()),
-                'message' => 'Período de recadastro fechado com sucesso',
+                'message' => 'Período de recadastro fechado com sucesso'.$this->avisoInativados($inativados),
+                'inativados' => $inativados,
             ], 200);
         } catch (Throwable $e) {
             report($e);
@@ -174,5 +199,12 @@ class PeriodoReecadastroService
                 'message' => 'Erro ao deletar período de recadastro',
             ], 500);
         }
+    }
+
+    private function avisoInativados(int $inativados): string
+    {
+        return $inativados > 0
+            ? ". {$inativados} estudante(s) sem recadastro concluído ficaram inativos até concluir."
+            : '';
     }
 }

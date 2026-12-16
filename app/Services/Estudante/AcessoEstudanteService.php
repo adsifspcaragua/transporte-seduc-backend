@@ -82,22 +82,16 @@ class AcessoEstudanteService
 
     private function recadastro(Estudante $estudante): JsonResponse
     {
-        if ($estudante->situacao !== 'Ativo') {
+        // Inativo so entra se a inativacao foi por nao concluir o recadastro.
+        if (! $estudante->podeRecadastrar()) {
             return response()->json([
                 'message' => 'Seu cadastro não está ativo. Procure a responsável pelo transporte universitário.',
             ], 403);
         }
 
-        $periodo = PeriodoReecadastro::aberto();
-
-        // Com o periodo fechado so entra quem ainda pode mandar o cronograma de
-        // aulas no prazo extra: o resto do recadastro ja nao aceita envio.
-        $solicitacao = $periodo
-            ? SolicitacaoReecadastro::firstOrCreate(
-                ['estudante_id' => $estudante->id, 'periodo_id' => $periodo->id],
-                ['status' => 'Pendente'],
-            )
-            : SolicitacaoReecadastro::comCronogramaNoPrazoExtra($estudante);
+        // Com o periodo fechado so entra quem deve o recadastro ou ainda pode
+        // mandar o cronograma de aulas no prazo extra.
+        $solicitacao = SolicitacaoReecadastro::paraEstudante($estudante, PeriodoReecadastro::aberto());
 
         if (! $solicitacao) {
             return response()->json(['message' => 'O período de recadastro está fechado no momento.'], 409);

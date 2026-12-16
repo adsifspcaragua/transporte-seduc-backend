@@ -38,7 +38,7 @@ class ReecadastroPublicoService
         $estudante = Estudante::where('cpf', $cpf)->first();
 
         if (! PeriodoReecadastro::aberto()
-            && ! ($estudante && SolicitacaoReecadastro::comCronogramaNoPrazoExtra($estudante))
+            && ! ($estudante && SolicitacaoReecadastro::podeEntrarComPeriodoFechado($estudante))
         ) {
             return response()->json([
                 'message' => 'O período de recadastro está fechado no momento.',
@@ -68,7 +68,7 @@ class ReecadastroPublicoService
             $periodo = PeriodoReecadastro::aberto();
             $estudante = Estudante::where('cpf', $cpf)->first();
 
-            if (! $periodo && ! ($estudante && SolicitacaoReecadastro::comCronogramaNoPrazoExtra($estudante))) {
+            if (! $periodo && ! ($estudante && SolicitacaoReecadastro::podeEntrarComPeriodoFechado($estudante))) {
                 return response()->json([
                     'message' => 'O período de recadastro está fechado no momento.',
                 ], 409);
@@ -80,20 +80,17 @@ class ReecadastroPublicoService
                 ], 404);
             }
 
-            if ($estudante->situacao !== 'Ativo') {
+            // Inativo so entra se a inativacao foi por nao concluir o
+            // recadastro: concluindo, volta a ativo.
+            if (! $estudante->podeRecadastrar()) {
                 return response()->json([
                     'message' => 'Seu cadastro não está ativo. Procure a responsável pelo transporte universitário.',
                 ], 403);
             }
 
-            // Periodo fechado: so chega aqui quem ainda pode mandar o
-            // cronograma no prazo extra.
-            $solicitacao = $periodo
-                ? SolicitacaoReecadastro::firstOrCreate(
-                    ['estudante_id' => $estudante->id, 'periodo_id' => $periodo->id],
-                    ['status' => 'Pendente'],
-                )
-                : SolicitacaoReecadastro::comCronogramaNoPrazoExtra($estudante);
+            // Periodo fechado: so chega aqui quem deve o recadastro ou ainda
+            // pode mandar o cronograma no prazo extra.
+            $solicitacao = SolicitacaoReecadastro::paraEstudante($estudante, $periodo);
 
             $solicitacao->update([
                 'access_token' => Str::random(64),
@@ -167,6 +164,12 @@ class ReecadastroPublicoService
                     'observacoes' => null,
                 ],
             );
+
+            // Cronograma atrasado de quem ja tinha o recadastro aprovado: volta
+            // para a fila da responsavel, que aprova e reativa o estudante.
+            if ($cronogramaNoPrazoExtra && $solicitacao->atrasada() && $solicitacao->status === 'Aprovado') {
+                $solicitacao->update(['status' => 'Em analise']);
+            }
 
             $solicitacao->load('documentos');
 
@@ -311,7 +314,10 @@ class ReecadastroPublicoService
             return response()->json([
                 'data' => new SituacaoResource($solicitacao),
                 'message' => 'Recadastro enviado. Seus dados estão em análise.'
-                    .($prazoCronograma
+                    .($solicitacao->atrasada()
+                        ? ' O transporte volta quando a responsável aprovar.'
+                        : '')
+                    .($prazoCronograma && ! $solicitacao->atrasada()
                         ? ' Envie o cronograma de aulas até '.$prazoCronograma->format('d/m/Y').'.'
                         : ''),
             ], 200);
@@ -334,7 +340,8 @@ class ReecadastroPublicoService
             return $erro;
         }
 
-        if ($solicitacao->periodo->status !== 'Aberto') {
+        // Fechado o periodo, so quem deve o recadastro ainda envia.
+        if ($solicitacao->periodo->status !== 'Aberto' && ! $solicitacao->atrasada()) {
             return response()->json([
                 'message' => 'O período de recadastro está fechado no momento.',
             ], 409);
@@ -381,6 +388,10 @@ class ReecadastroPublicoService
 
     private function mensagemSituacao(SolicitacaoReecadastro $solicitacao): string
     {
+        if ($solicitacao->atrasada() && $solicitacao->aceitaEnvio()) {
+            return 'Seu cadastro está inativo porque o recadastro não foi concluído. Envie agora: o transporte volta quando a responsável aprovar.';
+        }
+
         return match ($solicitacao->status) {
             'Em analise' => 'Seus dados já foram enviados e estão em análise.',
             'Pendencia' => 'A análise devolveu documentos para reenvio.',

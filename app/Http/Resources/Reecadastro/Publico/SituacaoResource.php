@@ -40,7 +40,10 @@ class SituacaoResource extends JsonResource
                 ])
                 ->values()
                 ->all(),
-            'pode_enviar' => $periodoAberto && $this->aceitaEnvio(),
+            'pode_enviar' => ($periodoAberto || $this->atrasada()) && $this->aceitaEnvio(),
+            // Inativo por nao ter concluido o recadastro: envia atrasado e volta
+            // a ativo quando a responsavel aprovar.
+            'atrasado' => $this->atrasada(),
             'prazo_matricula' => $this->prazo_matricula,
             'prazo_cronograma' => $this->prazo_cronograma,
             // Quem enviou o recadastro sem o cronograma pode manda-lo depois,

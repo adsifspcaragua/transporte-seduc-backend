@@ -20,6 +20,7 @@ class SolicitacaoReecadastro extends Model
         'campos_pendentes',
         'prazo_matricula',
         'prazo_cronograma',
+        'cronograma_vencido_em',
         'aceite_veracidade',
         'aceite_ciencia',
         'access_token',
@@ -39,6 +40,7 @@ class SolicitacaoReecadastro extends Model
         'aceite_veracidade' => 'boolean',
         'aceite_ciencia' => 'boolean',
         'token_expira_em' => 'datetime',
+        'cronograma_vencido_em' => 'datetime',
         'enviada_em' => 'datetime',
         'analisado_em' => 'datetime',
         'campos_pendentes' => 'array',
@@ -120,17 +122,62 @@ class SolicitacaoReecadastro extends Model
     }
 
     /**
+     * Recadastro que o estudante inativo deve: ele ainda pode enviá-lo depois
+     * do fechamento do período, e volta a ativo quando a responsável aprovar.
+     */
+    public function atrasada(): bool
+    {
+        return $this->estudante?->deveRecadastro() === true
+            && (int) $this->estudante->recadastro_pendente_id === (int) $this->periodo_id;
+    }
+
+    /**
      * Pode mandar só o cronograma, mesmo com o recadastro em análise, aprovado
-     * ou com o período já fechado, até o prazo extra definido no período.
+     * ou com o período já fechado: até o prazo extra definido no período, ou
+     * depois dele, por quem ficou inativo por não ter mandado.
      */
     public function recebeCronogramaNoPrazoExtra(): bool
     {
+        if (! $this->aguardaCronograma() || $this->status === 'Rejeitado') {
+            return false;
+        }
+
         $ate = $this->periodo?->prazoCronogramaAte();
 
-        return $this->aguardaCronograma()
-            && $this->status !== 'Rejeitado'
-            && $ate !== null
-            && HorarioLocal::hoje()->toDateString() <= $ate->toDateString();
+        return ($ate !== null && HorarioLocal::hoje()->toDateString() <= $ate->toDateString())
+            || $this->atrasada();
+    }
+
+    /**
+     * Com o período fechado, entra no recadastro só quem ainda pode mandar o
+     * cronograma ou deve o recadastro.
+     */
+    public static function podeEntrarComPeriodoFechado(Estudante $estudante): bool
+    {
+        return $estudante->deveRecadastro() || static::comCronogramaNoPrazoExtra($estudante) !== null;
+    }
+
+    /**
+     * Recadastro em que o estudante entra: o do período aberto; com tudo
+     * fechado, o que ele deve ou o que ainda aceita o cronograma.
+     */
+    public static function paraEstudante(Estudante $estudante, ?PeriodoReecadastro $aberto): ?self
+    {
+        if ($aberto) {
+            return static::firstOrCreate(
+                ['estudante_id' => $estudante->id, 'periodo_id' => $aberto->id],
+                ['status' => 'Pendente'],
+            );
+        }
+
+        if ($estudante->deveRecadastro()) {
+            return static::firstOrCreate(
+                ['estudante_id' => $estudante->id, 'periodo_id' => $estudante->recadastro_pendente_id],
+                ['status' => 'Pendente'],
+            );
+        }
+
+        return static::comCronogramaNoPrazoExtra($estudante);
     }
 
     /**

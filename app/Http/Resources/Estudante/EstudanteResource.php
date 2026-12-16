@@ -38,6 +38,14 @@ class EstudanteResource extends JsonResource
             'observation' => $this->observation,
             'status' => $this->status,
             'situacao' => $this->situacao,
+            // Inativo por nao ter concluido o recadastro deste periodo: volta
+            // a ativo quando o recadastro atrasado for aprovado.
+            'recadastro_pendente' => $this->deveRecadastro()
+                ? $this->whenLoaded('recadastroPendente', fn () => [
+                    'id' => $this->recadastroPendente?->id,
+                    'referencia' => $this->recadastroPendente?->referencia,
+                ], ['id' => $this->recadastro_pendente_id, 'referencia' => null])
+                : null,
             'linha_id' => $this->linha_id,
             'user_id' => $this->user_id,
             'instituicao_id' => $this->instituicao_id ?? $dadosInstitucionais?->instituicao_id,
