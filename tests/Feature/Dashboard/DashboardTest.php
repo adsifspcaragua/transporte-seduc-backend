@@ -129,7 +129,9 @@ class DashboardTest extends TestCase
             'status' => 'Em analise',
         ]);
 
-        Estudante::factory()->count(2)->create(['situacao' => 'Ativo']);
+        Estudante::factory()->count(2)->create(['situacao' => 'Ativo', 'created_at' => now()->subYear()]);
+        // Entrou depois que o periodo comecou: acabou de mandar tudo na inscricao.
+        Estudante::factory()->create(['situacao' => 'Ativo']);
 
         $recadastro = $this->resumo()['recadastro'];
 

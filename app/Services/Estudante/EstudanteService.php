@@ -25,7 +25,7 @@ class EstudanteService
         $allowedPerPage = [10, 15, 20, 30];
         $perPage = in_array($perPage, $allowedPerPage, true) ? $perPage : 10;
 
-        $estudantes = Estudante::with(['inscricao.inscricao_instituicao', 'inscricao.inscricao_documentos'])
+        $estudantes = Estudante::with(['inscricao.inscricao_instituicao', 'inscricao.inscricao_documentos', 'recadastroPendente'])
             ->when($search !== '', fn ($query) => $query->where('name', 'like', '%'.addcslashes($search, '%_\\').'%'))
             ->when($generalSearch !== '', function ($query) use ($generalSearch) {
                 $term = '%'.addcslashes($generalSearch, '%_\\').'%';
@@ -83,7 +83,7 @@ class EstudanteService
     public function show(string $id): JsonResponse
     {
         try {
-            $estudante = Estudante::with(['inscricao.inscricao_instituicao', 'inscricao.inscricao_documentos'])->find($id);
+            $estudante = Estudante::with(['inscricao.inscricao_instituicao', 'inscricao.inscricao_documentos', 'recadastroPendente'])->find($id);
 
             if (! $estudante) {
                 return response()->json(['message' => 'Estudante não encontrado'], 404);
@@ -109,7 +109,7 @@ class EstudanteService
     {
         try {
             $estudante = DB::transaction(function () use ($data, $id) {
-                $estudante = Estudante::with(['inscricao.inscricao_instituicao', 'inscricao.inscricao_documentos'])->find($id);
+                $estudante = Estudante::with(['inscricao.inscricao_instituicao', 'inscricao.inscricao_documentos', 'recadastroPendente'])->find($id);
 
                 if (! $estudante) {
                     return null;
@@ -130,6 +130,11 @@ class EstudanteService
                     'instituicao_id',
                     'inscricao_id',
                 ]));
+
+                // Ativado a mao pela responsavel: ja nao deve o recadastro.
+                if (($estudanteData['situacao'] ?? null) === 'Ativo') {
+                    $estudanteData['recadastro_pendente_id'] = null;
+                }
 
                 $inscricaoData = array_intersect_key($data, array_flip([
                     'name',

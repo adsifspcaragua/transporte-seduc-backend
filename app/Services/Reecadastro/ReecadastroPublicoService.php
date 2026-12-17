@@ -35,13 +35,17 @@ class ReecadastroPublicoService
      */
     public function solicitarCodigo(string $cpf): JsonResponse
     {
-        if (! PeriodoReecadastro::aberto()) {
+        $estudante = Estudante::where('cpf', $cpf)->first();
+
+        if (! PeriodoReecadastro::aberto()
+            && ! ($estudante && SolicitacaoReecadastro::podeEntrarComPeriodoFechado($estudante))
+        ) {
             return response()->json([
                 'message' => 'O período de recadastro está fechado no momento.',
             ], 409);
         }
 
-        if (! Estudante::where('cpf', $cpf)->exists()) {
+        if (! $estudante) {
             return response()->json([
                 'message' => 'CPF não encontrado. Somente estudantes já cadastrados no transporte podem recadastrar.',
             ], 404);
@@ -62,14 +66,13 @@ class ReecadastroPublicoService
 
         try {
             $periodo = PeriodoReecadastro::aberto();
+            $estudante = Estudante::where('cpf', $cpf)->first();
 
-            if (! $periodo) {
+            if (! $periodo && ! ($estudante && SolicitacaoReecadastro::podeEntrarComPeriodoFechado($estudante))) {
                 return response()->json([
                     'message' => 'O período de recadastro está fechado no momento.',
                 ], 409);
             }
-
-            $estudante = Estudante::where('cpf', $cpf)->first();
 
             if (! $estudante) {
                 return response()->json([
@@ -77,16 +80,17 @@ class ReecadastroPublicoService
                 ], 404);
             }
 
-            if ($estudante->situacao !== 'Ativo') {
+            // Inativo so entra se a inativacao foi por nao concluir o
+            // recadastro: concluindo, volta a ativo.
+            if (! $estudante->podeRecadastrar()) {
                 return response()->json([
                     'message' => 'Seu cadastro não está ativo. Procure a responsável pelo transporte universitário.',
                 ], 403);
             }
 
-            $solicitacao = SolicitacaoReecadastro::firstOrCreate(
-                ['estudante_id' => $estudante->id, 'periodo_id' => $periodo->id],
-                ['status' => 'Pendente'],
-            );
+            // Periodo fechado: so chega aqui quem deve o recadastro ou ainda
+            // pode mandar o cronograma no prazo extra.
+            $solicitacao = SolicitacaoReecadastro::paraEstudante($estudante, $periodo);
 
             $solicitacao->update([
                 'access_token' => Str::random(64),
@@ -117,11 +121,24 @@ class ReecadastroPublicoService
             $data = $request->validated();
             $solicitacao = SolicitacaoReecadastro::with(['documentos', 'estudante', 'periodo'])->find($id);
 
-            if ($erro = $this->recusarEnvio($solicitacao, $data['token'])) {
+            // O cronograma de quem pediu o prazo extra entra mesmo depois do
+            // envio do recadastro e do fechamento do periodo; o resto, nao.
+            $cronogramaNoPrazoExtra = $solicitacao
+                && $data['type'] === 'cronograma_aulas'
+                && $solicitacao->recebeCronogramaNoPrazoExtra();
+
+            $erro = $cronogramaNoPrazoExtra
+                ? $this->recusarToken($solicitacao, $data['token'])
+                : $this->recusarEnvio($solicitacao, $data['token']);
+
+            if ($erro) {
                 return $erro;
             }
 
-            if ($solicitacao->status === 'Pendencia' && ! $this->pendente($solicitacao, $data['type'])) {
+            if (! $cronogramaNoPrazoExtra
+                && $solicitacao->status === 'Pendencia'
+                && ! $this->pendente($solicitacao, $data['type'])
+            ) {
                 return response()->json([
                     'message' => 'Este documento já foi aceito. Reenvie apenas os documentos devolvidos pela análise.',
                 ], 403);
@@ -147,6 +164,12 @@ class ReecadastroPublicoService
                     'observacoes' => null,
                 ],
             );
+
+            // Cronograma atrasado de quem ja tinha o recadastro aprovado: volta
+            // para a fila da responsavel, que aprova e reativa o estudante.
+            if ($cronogramaNoPrazoExtra && $solicitacao->atrasada() && $solicitacao->status === 'Aprovado') {
+                $solicitacao->update(['status' => 'Em analise']);
+            }
 
             $solicitacao->load('documentos');
 
@@ -283,9 +306,20 @@ class ReecadastroPublicoService
                 'token_expira_em' => null,
             ]);
 
+            $solicitacao->refresh()->load(['documentos', 'periodo']);
+            $prazoCronograma = $solicitacao->aguardaCronograma()
+                ? $solicitacao->periodo->prazoCronogramaAte()
+                : null;
+
             return response()->json([
-                'data' => new SituacaoResource($solicitacao->refresh()->load('documentos')),
-                'message' => 'Recadastro enviado. Seus dados estão em análise.',
+                'data' => new SituacaoResource($solicitacao),
+                'message' => 'Recadastro enviado. Seus dados estão em análise.'
+                    .($solicitacao->atrasada()
+                        ? ' O transporte volta quando a responsável aprovar.'
+                        : '')
+                    .($prazoCronograma && ! $solicitacao->atrasada()
+                        ? ' Envie o cronograma de aulas até '.$prazoCronograma->format('d/m/Y').'.'
+                        : ''),
             ], 200);
         } catch (Throwable $e) {
             report($e);
@@ -302,21 +336,12 @@ class ReecadastroPublicoService
      */
     private function recusarEnvio(?SolicitacaoReecadastro $solicitacao, string $token): ?JsonResponse
     {
-        if (! $solicitacao) {
-            return response()->json(['message' => 'Solicitação de recadastro não encontrada'], 404);
+        if ($erro = $this->recusarToken($solicitacao, $token)) {
+            return $erro;
         }
 
-        if (! $solicitacao->access_token
-            || ! hash_equals($solicitacao->access_token, $token)
-            || ! $solicitacao->token_expira_em
-            || $solicitacao->token_expira_em->isPast()
-        ) {
-            return response()->json([
-                'message' => 'Sessão expirada. Informe o CPF novamente para continuar.',
-            ], 401);
-        }
-
-        if ($solicitacao->periodo->status !== 'Aberto') {
+        // Fechado o periodo, so quem deve o recadastro ainda envia.
+        if ($solicitacao->periodo->status !== 'Aberto' && ! $solicitacao->atrasada()) {
             return response()->json([
                 'message' => 'O período de recadastro está fechado no momento.',
             ], 409);
@@ -333,6 +358,26 @@ class ReecadastroPublicoService
         return null;
     }
 
+    /** Solicitação existente e token da sessão pública válido. */
+    private function recusarToken(?SolicitacaoReecadastro $solicitacao, string $token): ?JsonResponse
+    {
+        if (! $solicitacao) {
+            return response()->json(['message' => 'Solicitação de recadastro não encontrada'], 404);
+        }
+
+        if (! $solicitacao->access_token
+            || ! hash_equals($solicitacao->access_token, $token)
+            || ! $solicitacao->token_expira_em
+            || $solicitacao->token_expira_em->isPast()
+        ) {
+            return response()->json([
+                'message' => 'Sessão expirada. Informe o CPF novamente para continuar.',
+            ], 401);
+        }
+
+        return null;
+    }
+
     /** O documento foi devolvido pela análise (ou nunca foi enviado). */
     private function pendente(SolicitacaoReecadastro $solicitacao, string $tipo): bool
     {
@@ -343,6 +388,10 @@ class ReecadastroPublicoService
 
     private function mensagemSituacao(SolicitacaoReecadastro $solicitacao): string
     {
+        if ($solicitacao->atrasada() && $solicitacao->aceitaEnvio()) {
+            return 'Seu cadastro está inativo porque o recadastro não foi concluído. Envie agora: o transporte volta quando a responsável aprovar.';
+        }
+
         return match ($solicitacao->status) {
             'Em analise' => 'Seus dados já foram enviados e estão em análise.',
             'Pendencia' => 'A análise devolveu documentos para reenvio.',

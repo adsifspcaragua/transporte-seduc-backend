@@ -35,4 +35,10 @@ return [
         ],
     ],
 
+    // Pasta storage/app/public do UNIBUS 1, de onde a importacao copia os PDFs
+    // do recadastro. Os arquivos sao so lidos e vao para o disco privado daqui.
+    'unibus1' => [
+        'arquivos' => env('UNIBUS1_ARQUIVOS'),
+    ],
+
 ];

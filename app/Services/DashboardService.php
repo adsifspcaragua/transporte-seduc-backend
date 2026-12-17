@@ -18,11 +18,6 @@ use Illuminate\Http\JsonResponse;
  */
 class DashboardService
 {
-    /**
-     * Recadastro em andamento: com a responsavel ou com o estudante.
-     */
-    private const RECADASTRO_EM_DIA = ['Aprovado', 'Em analise'];
-
     public function index(): JsonResponse
     {
         $periodo = PeriodoReecadastro::aberto();
@@ -96,10 +91,6 @@ class DashboardService
             ];
         }
 
-        $emDia = SolicitacaoReecadastro::where('periodo_id', $periodo->id)
-            ->whereIn('status', self::RECADASTRO_EM_DIA)
-            ->pluck('estudante_id');
-
         return [
             'periodo' => [
                 'id' => $periodo->id,
@@ -113,9 +104,7 @@ class DashboardService
             'pendencias' => SolicitacaoReecadastro::where('periodo_id', $periodo->id)
                 ->where('status', 'Pendencia')
                 ->count(),
-            'ausentes' => Estudante::where('situacao', 'Ativo')
-                ->whereNotIn('id', $emDia)
-                ->count(),
+            'ausentes' => Estudante::semRecadastro($periodo)->count(),
         ];
     }
 

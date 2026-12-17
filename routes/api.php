@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\Auth\AuthController;
 use App\Http\Controllers\Api\Auth\PasswordResetController;
 use App\Http\Controllers\Api\Auth\ProfileController;
 use App\Http\Controllers\Api\Auth\VerificacaoDuasEtapasController;
+use App\Http\Controllers\Api\ClassificacaoController;
 use App\Http\Controllers\Api\Curso\CursoController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\Dispositivo\AnaliseDispositivoController;
@@ -55,6 +56,13 @@ Route::post('/password/codigo/redefinir', [PasswordResetController::class, 'rede
 // ao administrador logado ser reconhecido em vez de cair na exigência do token.
 Route::get('instituicao', [InstituicaoController::class, 'index']);
 Route::get('curso', [CursoController::class, 'index']);
+
+// Transparencia: a fila da lista de espera e publica, por decisao da SEDUC.
+// `GET /linha` exige permissao e devolve capacidade e ocupacao, entao a
+// consulta publica tem as suas proprias rotas, com um recorte menor dos dados.
+// `linhas` vem antes de `{linha}` para nao ser capturada pelo parametro.
+Route::get('classificacao/linhas', [ClassificacaoController::class, 'linhas']);
+Route::get('classificacao/{linha}', [ClassificacaoController::class, 'index'])->whereNumber('linha');
 
 Route::middleware('inscricao.token')->group(function () {
     Route::get('inscricoes/{inscricao}', [InscricaoController::class, 'show']);
@@ -260,6 +268,7 @@ Route::middleware(['auth:sanctum', 'conta.ativa'])->group(function () {
 
         Route::get('me/viagens', [RegistroPresencaController::class, 'viagens']);
         Route::get('me/presencas', [RegistroPresencaController::class, 'presencas']);
+        Route::get('me/frequencia', [RegistroPresencaController::class, 'frequencia']);
         Route::get('me/presencas/tentativas', [RegistroPresencaController::class, 'tentativas']);
 
         Route::middleware('throttle:presenca')->group(function () {
@@ -327,5 +336,6 @@ Route::middleware(['auth:sanctum', 'conta.ativa'])->group(function () {
     Route::get('presencas/tentativas', [PresencaController::class, 'tentativas'])->middleware('permission:presencas.view');
     Route::put('presencas/tentativas/{tentativa}/revisao', [PresencaController::class, 'analisarRevisao'])->middleware('permission:presencas.analise');
     Route::get('presencas/indicadores', [PresencaController::class, 'indicadores'])->middleware('permission:presencas.view');
+    Route::get('presencas/diario', [PresencaController::class, 'diario'])->middleware('permission:presencas.view');
     Route::get('auditoria', [AuditoriaController::class, 'index'])->middleware('permission:auditoria.view');
 });

@@ -5,6 +5,7 @@ namespace App\Services\Reecadastro;
 use App\Models\Estudante;
 use App\Models\PeriodoReecadastro;
 use App\Models\SolicitacaoReecadastro;
+use App\Support\HorarioLocal;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -15,17 +16,13 @@ use Illuminate\Support\Facades\DB;
  * A solicitacao so nasce quando o estudante acessa pelo CPF, entao quem nunca
  * entrou nao gera registro nenhum e some da tela de solicitacoes. Sem esta
  * consulta a responsavel nao tem como saber quem faltou.
+ *
+ * Quem nao conclui fica inativo (ao fechar o periodo, ou quando vence o prazo
+ * extra do cronograma) ate concluir: ele ainda envia o recadastro atrasado e
+ * volta a ativo quando a responsavel aprova.
  */
 class AusentesReecadastroService
 {
-    /**
-     * Situacoes que contam como recadastro em andamento.
-     *
-     * "Em analise" esta com a responsavel, nao com o estudante: quem esta nessa
-     * fila nao pode ser tratado como ausente.
-     */
-    private const EM_ANDAMENTO = ['Aprovado', 'Em analise'];
-
     public function index(string $periodoId): JsonResponse
     {
         $periodo = PeriodoReecadastro::find($periodoId);
@@ -74,8 +71,11 @@ class AusentesReecadastroService
             ], 422);
         }
 
-        DB::transaction(function () use ($alvos) {
-            Estudante::whereIn('id', $alvos)->update(['situacao' => 'Inativo']);
+        DB::transaction(function () use ($alvos, $periodo) {
+            Estudante::whereIn('id', $alvos)->update([
+                'situacao' => 'Inativo',
+                'recadastro_pendente_id' => $periodo->id,
+            ]);
         });
 
         return response()->json([
@@ -86,20 +86,61 @@ class AusentesReecadastroService
     }
 
     /**
+     * Fechar o periodo inativa todos os que nao concluiram o recadastro.
+     * Devolve quantos foram inativados.
+     */
+    public function inativarAoFechar(PeriodoReecadastro $periodo): int
+    {
+        return Estudante::semRecadastro($periodo)->update([
+            'situacao' => 'Inativo',
+            'recadastro_pendente_id' => $periodo->id,
+        ]);
+    }
+
+    /**
+     * Quem mandou o recadastro sem o cronograma e deixou o prazo extra vencer
+     * fica inativo, como quem nao concluiu. Cada recadastro e tratado uma vez
+     * so: se a responsavel reativar o estudante, ele nao volta a cair.
+     * Devolve quantos foram inativados.
+     */
+    public function inativarCronogramaVencido(): int
+    {
+        $hoje = HorarioLocal::hoje()->toDateString();
+        $inativados = 0;
+
+        SolicitacaoReecadastro::with(['documentos', 'periodo', 'estudante'])
+            ->where('prazo_cronograma', true)
+            ->whereNull('cronograma_vencido_em')
+            ->whereNotIn('status', ['Pendente', 'Rejeitado'])
+            ->whereHas('periodo', fn ($query) => $query->where('status', 'Fechado'))
+            ->get()
+            ->filter(fn (SolicitacaoReecadastro $solicitacao) => $solicitacao->aguardaCronograma()
+                && $solicitacao->periodo->prazoCronogramaAte()?->toDateString() < $hoje)
+            ->each(function (SolicitacaoReecadastro $solicitacao) use (&$inativados) {
+                DB::transaction(function () use ($solicitacao, &$inativados) {
+                    $solicitacao->update(['cronograma_vencido_em' => now()]);
+
+                    if ($solicitacao->estudante?->situacao === 'Ativo') {
+                        $solicitacao->estudante->update([
+                            'situacao' => 'Inativo',
+                            'recadastro_pendente_id' => $solicitacao->periodo_id,
+                        ]);
+                        $inativados++;
+                    }
+                });
+            });
+
+        return $inativados;
+    }
+
+    /**
      * Ativos que nao tem recadastro aprovado nem em analise no periodo.
      *
      * @return Collection<int, Estudante>
      */
     private function ausentes(PeriodoReecadastro $periodo)
     {
-        $emDia = SolicitacaoReecadastro::where('periodo_id', $periodo->id)
-            ->whereIn('status', self::EM_ANDAMENTO)
-            ->pluck('estudante_id');
-
-        return Estudante::where('situacao', 'Ativo')
-            ->whereNotIn('id', $emDia)
-            ->orderBy('name')
-            ->get();
+        return Estudante::semRecadastro($periodo)->orderBy('name')->get();
     }
 
     /**

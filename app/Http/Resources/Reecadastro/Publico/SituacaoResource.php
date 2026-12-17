@@ -40,15 +40,26 @@ class SituacaoResource extends JsonResource
                 ])
                 ->values()
                 ->all(),
-            'pode_enviar' => $periodoAberto && $this->aceitaEnvio(),
+            'pode_enviar' => ($periodoAberto || $this->atrasada()) && $this->aceitaEnvio(),
+            // Inativo por nao ter concluido o recadastro: envia atrasado e volta
+            // a ativo quando a responsavel aprovar.
+            'atrasado' => $this->atrasada(),
             'prazo_matricula' => $this->prazo_matricula,
             'prazo_cronograma' => $this->prazo_cronograma,
+            // Quem enviou o recadastro sem o cronograma pode manda-lo depois,
+            // ate o prazo extra do periodo.
+            'cronograma' => [
+                'aguarda' => $this->aguardaCronograma(),
+                'prazo_ate' => $this->periodo?->prazoCronogramaAte()?->toDateString(),
+                'pode_enviar' => $this->recebeCronogramaNoPrazoExtra(),
+            ],
             'enviada_em' => $this->enviada_em,
             'periodo' => [
                 'id' => $this->periodo?->id,
                 'referencia' => $this->periodo?->referencia,
                 'data_inicio' => $this->periodo?->data_inicio?->toDateString(),
                 'data_fim' => $this->periodo?->data_fim?->toDateString(),
+                'prazo_cronograma_ate' => $this->periodo?->prazoCronogramaAte()?->toDateString(),
                 'status' => $this->periodo?->status,
             ],
             'estudante' => [

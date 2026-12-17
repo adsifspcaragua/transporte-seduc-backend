@@ -6,8 +6,10 @@ use App\Enums\CodigoPresenca;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Presenca\AnalisarRevisaoRequest;
 use App\Http\Requests\Presenca\PresencaManualRequest;
+use App\Models\Linha;
 use App\Models\Presenca;
 use App\Models\TentativaPresenca;
+use App\Services\Presenca\DiarioFrequenciaService;
 use App\Services\Presenca\PresencaAdminService;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -103,5 +105,21 @@ class PresencaController extends Controller
         ]);
 
         return $this->service->indicadores($filtros);
+    }
+
+    /**
+     * Diario de classe da linha no mes: cada estudante ativo e a situacao de
+     * cada dia (presenca, falta, feriado, dia que nao usa o onibus...).
+     */
+    public function diario(Request $request, DiarioFrequenciaService $diario)
+    {
+        $filtros = $request->validate([
+            'linha_id' => 'required|integer',
+            'mes' => 'sometimes|date_format:Y-m',
+        ]);
+
+        return response()->json([
+            'data' => $diario->daLinha(Linha::findOrFail($filtros['linha_id']), $filtros['mes'] ?? null),
+        ]);
     }
 }

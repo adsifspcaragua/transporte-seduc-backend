@@ -4,7 +4,6 @@ namespace App\Http\Requests\Estudante;
 
 use App\Models\Estudante;
 use App\Models\InscricaoInstituicoes;
-use App\Rules\LinhaComVaga;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -76,14 +75,8 @@ class UpdateEstudanteRequest extends FormRequest
 
             'situacao' => 'sometimes|string|in:Ativo,Inativo',
 
-            'linha_id' => [
-                'nullable',
-                'integer',
-                'exists:linhas,id',
-                new LinhaComVaga($this->route('estudante') instanceof Estudante
-                    ? $this->route('estudante')->id
-                    : (int) $this->route('estudante')),
-            ],
+            // Sem trava de lotacao: a responsavel pode passar da capacidade.
+            'linha_id' => 'nullable|integer|exists:linhas,id',
 
             'user_id' => 'nullable|integer|exists:users,id|unique:estudantes,user_id,'.$estudanteId,
 

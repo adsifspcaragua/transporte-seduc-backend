@@ -84,6 +84,24 @@ return [
             ]) : [],
         ],
 
+        // Banco do UNIBUS 1 (sistema anterior), origem do comando unibus1:importar.
+        // So e lido: use um usuario do banco que tenha apenas permissao de SELECT.
+        'unibus1' => [
+            'driver' => env('UNIBUS1_DB_DRIVER', 'mariadb'),
+            'host' => env('UNIBUS1_DB_HOST', '127.0.0.1'),
+            'port' => env('UNIBUS1_DB_PORT', '3306'),
+            'database' => env('UNIBUS1_DB_DATABASE', 'mysql_unibus'),
+            'username' => env('UNIBUS1_DB_USERNAME'),
+            'password' => env('UNIBUS1_DB_PASSWORD', ''),
+            'unix_socket' => env('UNIBUS1_DB_SOCKET', ''),
+            'charset' => 'utf8mb4',
+            'collation' => 'utf8mb4_unicode_ci',
+            'prefix' => '',
+            'prefix_indexes' => true,
+            'strict' => true,
+            'engine' => null,
+        ],
+
         'pgsql' => [
             'driver' => 'pgsql',
             'url' => env('DB_URL'),

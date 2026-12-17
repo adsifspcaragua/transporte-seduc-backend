@@ -112,12 +112,18 @@ class SolicitacaoReecadastroService
                     ]);
                 }
 
+                // Aprovar conclui o recadastro e devolve o transporte a quem
+                // estava inativo por nao ter concluido; rejeitar encerra.
                 if ($decisao === 'Aprovado') {
-                    $solicitacao->estudante?->update(['status' => 'Aprovado', 'situacao' => 'Ativo']);
+                    $solicitacao->estudante?->update([
+                        'status' => 'Aprovado',
+                        'situacao' => 'Ativo',
+                        'recadastro_pendente_id' => null,
+                    ]);
                 }
 
                 if ($decisao === 'Rejeitado') {
-                    $solicitacao->estudante?->update(['situacao' => 'Inativo']);
+                    $solicitacao->estudante?->update(['situacao' => 'Inativo', 'recadastro_pendente_id' => null]);
                 }
             });
 

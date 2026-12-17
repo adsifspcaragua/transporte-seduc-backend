@@ -3,7 +3,11 @@
 use App\Models\CodigoAcesso;
 use App\Models\CodigoVerificacao;
 use App\Models\DesafioDispositivo;
+use App\Models\Estudante;
 use App\Models\TentativaPresenca;
+use App\Services\Estudante\ContaEstudanteService;
+use App\Services\Importacao\ImportacaoUnibus1;
+use App\Services\Reecadastro\AusentesReecadastroService;
 use App\Services\Viagem\CargaInicialPresenca;
 use App\Services\Viagem\GeradorViagens;
 use App\Support\HorarioLocal;
@@ -59,7 +63,100 @@ Artisan::command('presenca:carga-inicial {--vans : Cria uma van com QR para cada
     }
 })->purpose('Prepara horários, viagens e (opcionalmente) vans para a presença por QR');
 
+// Traz os dados do UNIBUS 1 (sistema anterior). Pode rodar de novo ate a troca:
+// acha cada registro pela chave natural (CPF, nome da linha...), sem duplicar.
+// Sem --gravar so simula: faz tudo, mostra o resultado e desfaz.
+Artisan::command('unibus1:importar {--gravar : Grava de verdade e copia os arquivos} {--capacidade=44 : Capacidade das linhas criadas agora}', function (ImportacaoUnibus1 $importacao) {
+    $gravar = (bool) $this->option('gravar');
+    $resultado = $importacao->executar($gravar, max(1, (int) $this->option('capacidade')));
+
+    $this->table(
+        ['Item', 'Criados', 'Atualizados', 'Sem mudança', 'Ignorados'],
+        collect($resultado['contagem'])->map(fn (array $total, string $item) => [
+            $item,
+            $total['criados'],
+            $total['atualizados'],
+            $total['sem_mudanca'],
+            $total['ignorados'],
+        ])->values()->all(),
+    );
+
+    if ($gravar) {
+        $this->line("Arquivos: {$resultado['arquivos']['copiados']} copiado(s), {$resultado['arquivos']['ja_existiam']} já existia(m).");
+    }
+
+    foreach ($resultado['avisos'] as $aviso) {
+        $this->warn($aviso);
+    }
+
+    $this->info($gravar
+        ? 'Importação gravada.'
+        : 'Simulação: nada foi gravado nem copiado. Rode com --gravar para importar.');
+})->purpose('Importa linhas, instituições, estudantes e recadastros do UNIBUS 1');
+
+// Todo estudante precisa do acesso ao portal. A aprovacao da inscricao ja cria;
+// este comando cobre quem entrou antes (importados do UNIBUS 1). O convite fica
+// separado porque so faz sentido mandar quando o sistema novo entrar em uso.
+Artisan::command('estudantes:criar-contas {--gravar : Cria as contas de verdade} {--convite : Envia o link de definir a senha a todos os estudantes ativos com conta}', function (ContaEstudanteService $contas) {
+    $gravar = (bool) $this->option('gravar');
+    $convite = (bool) $this->option('convite');
+    $total = ['criadas' => 0, 'ja_tinham' => 0, 'convites' => 0, 'convites_com_falha' => 0];
+    $semConta = [];
+
+    Estudante::where('situacao', 'Ativo')->orderBy('id')->each(function (Estudante $estudante) use ($contas, $gravar, $convite, &$total, &$semConta) {
+        if ($estudante->user_id !== null) {
+            $total['ja_tinham']++;
+
+            if ($gravar && $convite) {
+                $contas->reenviarConvite($estudante) ? $total['convites']++ : $total['convites_com_falha']++;
+            }
+
+            return;
+        }
+
+        $resultado = $gravar
+            ? $contas->garantir(null, $estudante, $convite)
+            : ['motivo' => $contas->impedimento($estudante), 'convite_enviado' => false];
+
+        if ($resultado['motivo'] !== null) {
+            $semConta[$resultado['motivo']][] = $estudante->id;
+
+            return;
+        }
+
+        $total['criadas']++;
+
+        if ($convite && $gravar) {
+            $resultado['convite_enviado'] ? $total['convites']++ : $total['convites_com_falha']++;
+        }
+    });
+
+    $this->table(['Item', 'Total'], [
+        [$gravar ? 'Contas criadas' : 'Contas a criar', $total['criadas']],
+        ['Estudantes que já tinham conta', $total['ja_tinham']],
+        ['Links de senha enviados', $total['convites']],
+        ['Links que não saíram', $total['convites_com_falha']],
+    ]);
+
+    foreach ($semConta as $motivo => $ids) {
+        $this->warn('Sem conta ('.ContaEstudanteService::MOTIVOS[$motivo][1].'): estudantes '.implode(', ', $ids));
+    }
+
+    $this->info(match (true) {
+        ! $gravar => 'Simulação: nada foi criado. Rode com --gravar para criar as contas.',
+        $convite => 'Contas criadas e links enviados.',
+        default => 'Contas criadas sem enviar e-mail. Na troca do sistema, rode com --gravar --convite.',
+    });
+})->purpose('Cria o acesso ao portal dos estudantes ativos que ainda não têm');
+
+// Quem mandou o recadastro sem o cronograma e deixou o prazo extra vencer fica
+// inativo ate mandar e a responsavel aprovar.
+Artisan::command('recadastro:cronograma-vencido', function (AusentesReecadastroService $ausentes) {
+    $this->info($ausentes->inativarCronogramaVencido().' estudante(s) inativado(s) por cronograma de aulas vencido.');
+})->purpose('Inativa quem não mandou o cronograma de aulas até o fim do prazo extra');
+
 Schedule::command('viagens:gerar')->dailyAt('00:10')->timezone(config('presenca.fuso'));
+Schedule::command('recadastro:cronograma-vencido')->dailyAt('00:20')->timezone(config('presenca.fuso'));
 
 // Codigos e desafios vencidos e, se houver prazo de retencao definido (D10),
 // tentativas antigas de presenca.

@@ -196,6 +196,6 @@ class InscricaoController extends Controller
      */
     public function analise(AnaliseInscricaoRequest $request, string $id)
     {
-        return $this->inscricaoService->analiseInscricao($id, $request->validated());
+        return $this->inscricaoService->analiseInscricao($id, $request->validated(), $request->user());
     }
 }

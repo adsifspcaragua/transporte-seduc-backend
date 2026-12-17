@@ -41,7 +41,11 @@ class AusentesReecadastroTest extends TestCase
 
     private function estudanteCom(?string $statusSolicitacao, string $situacaoEstudante = 'Ativo'): Estudante
     {
-        $estudante = Estudante::factory()->create(['situacao' => $situacaoEstudante]);
+        // Ja estava no transporte antes do periodo: quem entra depois fica de fora.
+        $estudante = Estudante::factory()->create([
+            'situacao' => $situacaoEstudante,
+            'created_at' => now()->subYear(),
+        ]);
 
         if ($statusSolicitacao !== null) {
             SolicitacaoReecadastro::create([
